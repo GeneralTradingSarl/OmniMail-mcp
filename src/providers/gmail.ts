@@ -180,17 +180,23 @@ export class GmailAdapter implements ProviderAdapter {
   }
 
   private async labelId(name: string, createMissing = false): Promise<string> {
+    return (await this.labelRef(name, createMissing)).id;
+  }
+
+  private async labelRef(name: string, createMissing = false): Promise<{ id: string; created: boolean }> {
     const find = (list: { id: string; name: string }[]) =>
       list.find((l) => l.id === name) ?? list.find((l) => l.name.toLowerCase() === name.toLowerCase());
     let l = find(await this.labels()) ?? find(await this.labels(true));
+    let created = false;
     if (!l) {
-      if (!createMissing) throw new Error(`Gmail has no label "${name}". Call list_folders to see the labels, or set create_missing to true to create it.`);
-      const created = await this.write("labels", { method: "POST", body: JSON.stringify({ name, labelListVisibility: "labelShow", messageListVisibility: "show" }) });
+      if (!createMissing) throw new Error(`Gmail has no label "${name}". Call check_accounts with include_folders to see the labels, or set create_missing to true to create it.`);
+      const made = await this.write("labels", { method: "POST", body: JSON.stringify({ name, labelListVisibility: "labelShow", messageListVisibility: "show" }) });
       this.labelCache = null;
-      l = { id: created.id, name: created.name };
+      l = { id: made.id, name: made.name };
+      created = true;
     }
-    if (PROTECTED_LABELS.has(l.id)) throw new Error(`The ${l.id} label cannot be set or removed here. Use trash_emails or restore_emails for Trash.`);
-    return l.id;
+    if (PROTECTED_LABELS.has(l.id)) throw new Error(`The ${l.id} label cannot be set or removed here. Use trash_emails, or organize_emails with action restore, for Trash.`);
+    return { id: l.id, created };
   }
 
   private result(res: any): MailboxActionResult {
@@ -212,15 +218,21 @@ export class GmailAdapter implements ProviderAdapter {
       case "read": return this.result(action.read ? await mod([], ["UNREAD"]) : await mod(["UNREAD"], []));
       case "label": {
         const add: string[] = [];
-        for (const n of action.add) add.push(await this.labelId(n, action.createMissing));
+        const made: string[] = [];
+        for (const n of action.add) {
+          const r = await this.labelRef(n, action.createMissing);
+          add.push(r.id);
+          if (r.created) made.push(n);
+        }
         const remove: string[] = [];
         for (const n of action.remove) remove.push(await this.labelId(n));
-        return this.result(await mod(add, remove));
+        const res = this.result(await mod(add, remove));
+        return made.length ? { ...res, createdFolder: made.join(", ") } : res;
       }
       case "move": {
-        const target = await this.labelId(action.folder);
-        const r = this.result(await mod([target], target === "INBOX" ? [] : ["INBOX"]));
-        return { ...r, location: action.folder };
+        const target = await this.labelRef(action.folder, action.createMissing);
+        const r = this.result(await mod([target.id], target.id === "INBOX" ? [] : ["INBOX"]));
+        return { ...r, location: action.folder, ...(target.created ? { createdFolder: action.folder } : {}) };
       }
     }
   }

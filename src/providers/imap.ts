@@ -32,6 +32,8 @@ export interface ImapClientLike {
   messageFlagsRemove(range: number[], flags: string[], opts: { uid: true }): Promise<boolean>;
   messageMove(range: number[], destination: string, opts: { uid: true }): Promise<{ uidValidity?: bigint; uidMap?: Map<number, number> } | false>;
   messageDelete(range: number[], opts: { uid: true }): Promise<boolean>;
+  /** Create a folder (ImapFlow mailboxCreate). Optional so older test doubles still type-check. */
+  mailboxCreate?(path: string): Promise<unknown>;
 }
 
 /** Split an IMAP provider id "folder|uidvalidity|uid" (folder names may contain "|"). */
@@ -230,7 +232,7 @@ export class ImapAdapter implements ProviderAdapter {
     const f = await this.folders(c);
     switch (action.kind) {
       case "archive":
-        if (!f.archive) throw new Error("This mailbox has no Archive folder that OmniMail can find. Call list_folders and use move_emails with the folder you want.");
+        if (!f.archive) throw new Error("This mailbox has no Archive folder that OmniMail can find. Call check_accounts with include_folders and use organize_emails with action move and the folder you want.");
         return this.move(providerId, f.archive);
       case "trash":
         if (!f.trash) throw new Error("This mailbox has no Trash folder that OmniMail can find, so nothing was deleted.");
@@ -239,8 +241,11 @@ export class ImapAdapter implements ProviderAdapter {
         return this.move(providerId, f.inbox);
       case "move": {
         const target = f.all.find((x) => x.path === action.folder) ?? f.all.find((x) => x.path.toLowerCase() === action.folder.toLowerCase());
-        if (!target) throw new Error(`This mailbox has no folder "${action.folder}". Call list_folders to see the folders.`);
-        return this.move(providerId, target.path);
+        if (target) return this.move(providerId, target.path);
+        if (!action.createMissing) throw new Error(`This mailbox has no folder "${action.folder}". Call check_accounts with include_folders to see the folders, or set create_missing to true to create it.`);
+        if (!c.mailboxCreate) throw new Error("This mailbox cannot create folders through OmniMail. Nothing was changed.");
+        await c.mailboxCreate(action.folder);
+        return { ...(await this.move(providerId, action.folder)), createdFolder: action.folder };
       }
       case "read":
         return this.withMessage(providerId, async (cc, uid, path) => {
@@ -249,7 +254,7 @@ export class ImapAdapter implements ProviderAdapter {
           return { providerId, labels: [path, ...((await this.flagsOf(cc, uid)) ?? [])], location: this.location(path, f) };
         });
       case "label":
-        throw new Error("Labels are a Gmail feature. On this mailbox, use move_emails to put messages in a folder (call list_folders to see them).");
+        throw new Error("Labels are a Gmail feature. On this mailbox, use organize_emails with action move to put messages in a folder (check_accounts with include_folders lists them).");
     }
   }
 
