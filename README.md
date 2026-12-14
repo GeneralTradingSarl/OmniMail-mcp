@@ -5,6 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node 22.13+](https://img.shields.io/badge/node-%3E%3D22.13-339933)
 ![MCP](https://img.shields.io/badge/Model%20Context%20Protocol-server-6E56CF)
+[![Glama MCP server score](https://glama.ai/mcp/servers/GeneralTradingSarl/OmniMail-mcp/badges/score.svg)](https://glama.ai/mcp/servers/GeneralTradingSarl/OmniMail-mcp)
 
 **OmniMail is an open source Model Context Protocol (MCP) server that gives Claude, Claude Desktop, Claude Code and other MCP clients one secure, local-first inbox across all your email accounts.** Connect several Gmail, Google Workspace, Yahoo, iCloud, Zoho or any IMAP accounts, then ask your AI assistant to search every inbox at once, find what is waiting on you, track follow-ups and commitments, spot client opportunities and write reply drafts in the right account.
 
