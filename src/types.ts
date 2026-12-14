@@ -60,6 +60,37 @@ export interface DraftInput {
 
 export interface ProviderDraft {
   providerDraftId: string;
+  /** Set when the provider accepted the change but something minor went wrong (an old copy left behind). */
+  warning?: string;
+}
+
+/**
+ * A change to messages already in the mailbox. Every action here is reversible:
+ * "trash" moves to the provider's Trash (recoverable), never a permanent delete.
+ */
+export type MailboxAction =
+  | { kind: "archive" }
+  | { kind: "trash" }
+  | { kind: "restore" }
+  | { kind: "read"; read: boolean }
+  | { kind: "label"; add: string[]; remove: string[]; createMissing?: boolean }
+  | { kind: "move"; folder: string };
+
+export interface MailboxActionResult {
+  /** Provider id after the action. Gmail ids never change; an IMAP move gives a new folder/uid. null when the new place could not be found. */
+  providerId: string | null;
+  /** Labels or flags after the action, when known. */
+  labels?: string[];
+  /** Where the message is now, in plain words: "inbox", "archive", "trash" or a folder name. */
+  location?: string;
+}
+
+export interface FolderInfo {
+  name: string;
+  /** "system" for provider-defined labels and special folders, "user" for ones the user made. */
+  type: "system" | "user";
+  /** What the folder is for when the provider says so: inbox, sent, drafts, trash, archive, junk, all. */
+  role?: string;
 }
 
 /** What every mail provider adapter must implement. */
@@ -71,6 +102,15 @@ export interface ProviderAdapter {
   /** Only ever called by the gated send path in drafts.ts. */
   sendDraft(providerDraftId: string, draft: DraftInput): Promise<{ providerMessageId: string }>;
   getAttachment(providerRef: string): Promise<Buffer>;
+  /** Archive, trash, restore, mark read/unread, label or move one message. Only called by mailbox.ts. */
+  modify?(providerId: string, action: MailboxAction): Promise<MailboxActionResult>;
+  /** Read one message by provider id; null when it is gone, in Trash or a draft. */
+  fetchMessage?(providerId: string): Promise<NormalizedMessage | null>;
+  listFolders?(): Promise<FolderInfo[]>;
+  /** Replace a saved (unsent) draft's content. May return a new provider draft id. */
+  updateDraft?(providerDraftId: string, draft: DraftInput): Promise<ProviderDraft>;
+  /** Discard a saved (unsent) draft. existed is false when it was already gone from the mailbox. */
+  deleteDraft?(providerDraftId: string): Promise<{ existed: boolean }>;
   /** Link that opens the message in the provider's own web UI, when one exists. */
   webLink?(msg: { providerId: string; providerThreadId?: string }): string | undefined;
   close?(): Promise<void>;

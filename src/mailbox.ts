@@ -1,0 +1,146 @@
+import type { App } from "./app.js";
+import type { Row } from "./store/db.js";
+import { j } from "./store/db.js";
+import type { MailboxAction, NormalizedMessage } from "./types.js";
+import { ingestBatch } from "./ingest.js";
+import { safeError } from "./sync.js";
+
+/**
+ * Mailbox changes: archive, Trash, restore, read status, labels and folders.
+ *
+ * Safety model:
+ *  - Every action is reversible. "trash" moves mail to the provider's Trash
+ *    (Gmail keeps it 30 days); there is no permanent delete or "empty Trash".
+ *  - The MCP tool for Trash needs confirm: true; the agent must show the user
+ *    which messages first.
+ *  - The user can switch all mailbox changes off on their own computer with
+ *    `omnimail config mailbox-changes off`; the server cannot switch it back on.
+ *  - At most MAX_BATCH messages per call, and every result returns refs to undo.
+ *  - Each change is written to the audit log.
+ */
+
+export const MAX_BATCH = 100;
+
+const UNDO: Record<MailboxAction["kind"], string> = {
+  archive: "restore_emails with these refs puts them back in the inbox.",
+  trash: "restore_emails with each restoreRef brings the message back to the inbox. Trash is emptied by the provider after a while (30 days on Gmail).",
+  restore: "archive_emails or trash_emails puts them back.",
+  read: "set_read_status with the opposite value undoes this.",
+  label: "label_emails with add and remove swapped undoes this.",
+  move: "restore_emails with each newRef puts the message back in the inbox.",
+};
+
+export function mailboxChangesAllowed(app: App) {
+  if (!app.mailboxChangesEnabled) {
+    throw new Error("Mailbox changes are turned off for this OmniMail install. Nothing was changed. The user can turn them on with `omnimail config mailbox-changes on` on their own computer.");
+  }
+}
+
+/** Split a message ref "acc_x:providerId" into its account and provider id. */
+export function splitRef(ref: string): { accountId: string; providerId: string } {
+  const i = ref.indexOf(":");
+  if (i <= 0 || i === ref.length - 1) throw new Error(`"${ref}" is not a message ref (expected acc_x:id).`);
+  return { accountId: ref.slice(0, i), providerId: ref.slice(i + 1) };
+}
+
+/** Remove one message from the local index only. The mailbox is not touched. */
+export function forgetMessage(app: App, ref: string) {
+  app.store.tx(() => {
+    app.store.run("DELETE FROM messages_fts WHERE ref = ?", ref);
+    app.store.run("DELETE FROM messages WHERE ref = ?", ref); // cascades to refs, recipients, attachments
+  });
+}
+
+/** Put a message (fetched again from the provider) into the index, keeping its old conversation and memory links. */
+function reindex(app: App, accountId: string, msg: NormalizedMessage, old?: Row): string | null {
+  if (old) forgetMessage(app, old.ref);
+  const res = ingestBatch(app.store, accountId, app.accounts.ownAddresses(accountId), [msg], app.accounts.allOwnAddresses());
+  const newRef = res.refs[0] ?? null;
+  if (!newRef || !old) return newRef;
+  const conv = app.store.get("SELECT conversation_id FROM messages WHERE ref = ?", newRef)?.conversation_id;
+  if (conv && conv !== old.conversation_id) {
+    app.store.run("UPDATE messages SET conversation_id = ? WHERE conversation_id = ?", old.conversation_id, conv);
+  }
+  for (const n of app.store.all("SELECT id, source_refs FROM memory WHERE source_refs LIKE ?", `%${old.ref}%`)) {
+    const refs = j<string[]>(n.source_refs, []).map((r) => (r === old.ref ? newRef : r));
+    app.store.run("UPDATE memory SET source_refs = ? WHERE id = ?", JSON.stringify(refs), n.id);
+  }
+  return newRef;
+}
+
+export async function applyMailboxAction(app: App, accountIds: string[], refs: string[], action: MailboxAction) {
+  mailboxChangesAllowed(app);
+  const list = [...new Set(refs)];
+  if (!list.length) throw new Error("Give at least one message ref.");
+  if (list.length > MAX_BATCH) throw new Error(`At most ${MAX_BATCH} messages per call. Nothing was changed.`);
+  const views = app.accountViews();
+  const results: any[] = [];
+
+  for (const ref of list) {
+    let row: Row | undefined;
+    try {
+      const { accountId, providerId } = splitRef(ref);
+      if (!accountIds.includes(accountId)) throw new Error(`Message ${ref} is not in the accounts you can access.`);
+      row = app.store.get("SELECT * FROM messages WHERE ref = ?", ref);
+      // Only restore may target a message OmniMail no longer indexes (one it moved to Trash).
+      if (!row && action.kind !== "restore") throw new Error(`Message ${ref} was not found in the accounts you can access.`);
+      const adapter = app.adapter(accountId);
+      if (!adapter.modify) throw new Error(`${views.get(accountId)?.provider ?? "This"} accounts cannot be changed by OmniMail yet.`);
+
+      const res = await adapter.modify(providerId, action);
+      const newRef = res.providerId ? `${accountId}:${res.providerId}` : null;
+      const item: any = {
+        ref, ok: true,
+        account: views.get(accountId)?.email,
+        subject: row?.subject, from: row ? (row.from_name ? `${row.from_name} <${row.from_email}>` : row.from_email) : undefined,
+        location: res.location,
+      };
+
+      if (action.kind === "trash") {
+        // Trash is not indexed: OmniMail stops showing the message until it is restored.
+        if (row) forgetMessage(app, ref);
+        item.restoreRef = newRef;
+      } else if (newRef && newRef === ref && row) {
+        if (res.labels) app.store.run("UPDATE messages SET labels = ? WHERE ref = ?", JSON.stringify(res.labels), ref);
+      } else if (newRef) {
+        // The message has a new provider id (an IMAP move) or was not indexed (restored from Trash).
+        const fresh = adapter.fetchMessage ? await adapter.fetchMessage(res.providerId!) : null;
+        if (fresh) {
+          const indexed = reindex(app, accountId, fresh, row);
+          item.newRef = indexed ?? newRef;
+          if (!row) { item.subject = fresh.subject; item.from = fresh.from.name ? `${fresh.from.name} <${fresh.from.email}>` : fresh.from.email; }
+        } else {
+          if (row) forgetMessage(app, ref);
+          item.newRef = newRef;
+          item.note = "Done in the mailbox. OmniMail does not index this folder, so the message will not show in searches.";
+        }
+      } else {
+        if (row) forgetMessage(app, ref);
+        item.note = "Done in the mailbox, but OmniMail could not find the message's new place. It will show again after a sync if it is in the inbox or Sent.";
+      }
+      app.store.audit("mcp", `mailbox.${action.kind}`, accountId, { ref, newRef: item.newRef ?? item.restoreRef ?? undefined });
+      results.push(item);
+    } catch (e) {
+      results.push({ ref, ok: false, subject: row?.subject, error: safeError(e) });
+    }
+  }
+
+  const changed = results.filter((r) => r.ok).length;
+  return { action: action.kind, changed, failed: results.length - changed, results, undo: changed ? UNDO[action.kind] : undefined };
+}
+
+export async function listFolders(app: App, accountIds: string[]) {
+  const views = app.accountViews();
+  const out: any[] = [];
+  for (const id of accountIds) {
+    const v = views.get(id);
+    try {
+      const a = app.adapter(id);
+      if (!a.listFolders) throw new Error(`${v?.provider} accounts do not list folders yet.`);
+      out.push({ account: v?.email, provider: v?.provider, kind: v?.provider === "gmail" ? "labels" : "folders", folders: await a.listFolders() });
+    } catch (e) {
+      out.push({ account: v?.email, provider: v?.provider, error: safeError(e) });
+    }
+  }
+  return { accounts: out };
+}

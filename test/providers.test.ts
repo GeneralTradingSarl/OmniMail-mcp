@@ -89,14 +89,15 @@ test("gmail: incremental sync uses history; an expired history id falls back to 
   await assert.rejects(g500.adapter.fetchChanges("1", { backfillDays: 30 }), /HTTP 500/);
 });
 
-test("gmail: attachments and drafts go through the API; the auth URL asks only for read and compose", async () => {
+test("gmail: attachments and drafts go through the API; the auth URL asks for read, compose and modify, never full access", async () => {
   const g = fakeGmail();
   assert.equal((await g.adapter.getAttachment("m1/att1")).toString(), "PDFDATA");
   const d = await g.adapter.createDraft({ to: [{ name: "", email: "ana@client.example" }], cc: [], subject: "Re: x", bodyText: "hi", references: [] });
   assert.equal(d.providerDraftId, "r-draft-1");
   assert.ok(!g.calls.some((c) => c.includes("drafts/send")), "creating a draft never sends");
   const url = new URL(gmailAuthUrl("cid", "http://127.0.0.1:5555/cb", "chal", "st"));
-  assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose");
+  assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/gmail.modify");
+  assert.ok(!url.searchParams.get("scope")!.includes("https://mail.google.com/"));
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
 });
 
@@ -123,21 +124,49 @@ class FakeImap implements ImapClientLike {
     Drafts: { validity: 3, msgs: new Map() },
   };
   appended: { path: string; flags?: string[]; content: string }[] = [];
+  flags = new Map<string, Set<string>>();
+  uidplus = true;
   mailbox: ImapClientLike["mailbox"] = false;
   async connect() {}
   async logout() {}
-  async list() { return [{ path: "INBOX" }, { path: "Sent Messages", specialUse: "\\Sent" }, { path: "Drafts", specialUse: "\\Drafts" }]; }
+  async list() {
+    return [{ path: "INBOX" }, { path: "Sent Messages", specialUse: "\\Sent" }, { path: "Drafts", specialUse: "\\Drafts" },
+      ...Object.keys(this.boxes).filter((p) => !["INBOX", "Sent Messages", "Drafts"].includes(p)).map((path) => ({ path, specialUse: path === "Trash" ? "\\Trash" : path === "Archive" ? "\\Archive" : undefined }))];
+  }
+  private cur() { return this.boxes[(this.mailbox as any).path]; }
+  private fl(path: string, uid: number) { const k = `${path}|${uid}`; if (!this.flags.has(k)) this.flags.set(k, new Set()); return this.flags.get(k)!; }
+  async messageFlagsAdd(uids: number[], f: string[]) { for (const u of uids) for (const x of f) this.fl((this.mailbox as any).path, u).add(x); return true; }
+  async messageFlagsRemove(uids: number[], f: string[]) { for (const u of uids) for (const x of f) this.fl((this.mailbox as any).path, u).delete(x); return true; }
+  async messageMove(uids: number[], dest: string) {
+    const src = this.cur(), from = (this.mailbox as any).path, to = this.boxes[dest];
+    const uidMap = new Map<number, number>();
+    for (const u of uids) {
+      const next = Math.max(0, ...to.msgs.keys()) + 1;
+      to.msgs.set(next, src.msgs.get(u)!); src.msgs.delete(u); uidMap.set(u, next);
+      this.flags.set(`${dest}|${next}`, new Set(this.fl(from, u)));
+    }
+    return this.uidplus ? { uidValidity: BigInt(to.validity), uidMap } : { };
+  }
+  async messageDelete(uids: number[]) { for (const u of uids) this.cur().msgs.delete(u); return true; }
   async getMailboxLock(path: string) {
     const b = this.boxes[path];
     this.mailbox = { path, uidValidity: BigInt(b.validity), uidNext: Math.max(0, ...b.msgs.keys()) + 1 };
     return { release: () => { this.mailbox = false; } };
   }
-  async search() { return [...this.boxes[(this.mailbox as any).path].msgs.keys()]; }
-  async *fetch(range: string | number[]) {
-    const b = this.boxes[(this.mailbox as any).path];
-    for (const uid of range as number[]) { const s = b.msgs.get(uid); if (s) yield { uid, source: s, flags: new Set<string>() }; }
+  async search(q: any = {}) {
+    const b = this.cur();
+    const id = q.header?.["message-id"];
+    return [...b.msgs.entries()].filter(([, src]) => !id || src.toString().includes(id)).map(([u]) => u);
   }
-  async append(path: string, content: Buffer, flags?: string[]) { this.appended.push({ path, flags, content: content.toString() }); return { uid: 99 }; }
+  async *fetch(range: string | number[]) {
+    const b = this.cur(), path = (this.mailbox as any).path;
+    for (const uid of range as number[]) { const s = b.msgs.get(uid); if (s) yield { uid, source: s, flags: new Set(this.fl(path, uid)) }; }
+  }
+  async append(path: string, content: Buffer, flags?: string[]) {
+    this.appended.push({ path, flags, content: content.toString() });
+    const b = this.boxes[path]; const uid = Math.max(98, ...b.msgs.keys()) + 1; b.msgs.set(uid, content);
+    return { uid };
+  }
 }
 
 test("imap: uid cursor picks up only new mail, and a UIDVALIDITY change triggers a re-read", async () => {

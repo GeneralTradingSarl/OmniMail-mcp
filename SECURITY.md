@@ -11,4 +11,4 @@ Never include real email content, addresses, OAuth tokens, app passwords or your
 - Credentials are encrypted at rest with AES-256-GCM, with a separate key per account derived from your master key.
 - No MCP tool returns credentials, and errors are scrubbed of tokens and passwords.
 - Sending is off by default and needs a local setting, a one-time code and an explicit confirm.
-- There is no delete, move or forward tool.
+- Mailbox changes (archive, move, labels, read status, Trash) can all be undone, can be switched off locally, and are audit-logged. Nothing is ever permanently deleted, Gmail's full-access scope is never requested, and there is no forward tool.

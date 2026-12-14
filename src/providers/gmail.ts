@@ -1,13 +1,15 @@
 import type { Credential } from "../vault.js";
-import type { AttachmentMeta, DraftInput, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
+import type { AttachmentMeta, DraftInput, FolderInfo, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
 import { parseAddressList, splitReferences, stripAngle } from "../util/addr.js";
 import { htmlToText } from "../util/text.js";
 import { base64url, buildMime, fromBase64url } from "../util/mime.js";
 
 /**
  * Gmail / Google Workspace adapter over the Gmail REST API (no SDK, plain fetch).
- * Scopes used: gmail.readonly (read and sync) and gmail.compose (create drafts;
- * also allows sending, which OmniMail gates in drafts.ts).
+ * Scopes used: gmail.readonly (read and sync), gmail.compose (drafts; also allows
+ * sending, which OmniMail gates in drafts.ts) and gmail.modify (archive, labels,
+ * read status, move to Trash). gmail.modify does not allow permanent deletion,
+ * and OmniMail never requests the full https://mail.google.com/ scope.
  *
  * Sync: first run lists messages newer than the backfill window; later runs use
  * users.history.list from the saved historyId. If Google says the historyId is too
@@ -17,7 +19,13 @@ import { base64url, buildMime, fromBase64url } from "../util/mime.js";
 export const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.compose",
+  "https://www.googleapis.com/auth/gmail.modify",
 ];
+
+export const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+
+/** Gmail system labels that the label tool must not touch: each has its own tool or is not the user's to set. */
+const PROTECTED_LABELS = new Set(["TRASH", "SPAM", "DRAFT", "SENT", "CHAT"]);
 
 type OAuthCred = Extract<Credential, { type: "oauth" }>;
 type Fetch = typeof fetch;
@@ -34,6 +42,7 @@ export class GmailAdapter implements ProviderAdapter {
   readonly kind = "gmail" as const;
   private fetch: Fetch;
   private base = "https://gmail.googleapis.com/gmail/v1/users/me";
+  private labelCache: { id: string; name: string; type: string }[] | null = null;
 
   constructor(private o: GmailAdapterOptions) {
     this.fetch = o.fetchImpl ?? fetch;
@@ -141,6 +150,119 @@ export class GmailAdapter implements ProviderAdapter {
     const [messageId, attachmentId] = providerRef.split("/");
     const res = await this.api(`messages/${messageId}/attachments/${attachmentId}`);
     return fromBase64url(res.data);
+  }
+
+  // ---------- mailbox changes ----------
+
+  private reconnectHint() {
+    return `${this.o.email} was connected before OmniMail could organize mail. Run \`omnimail account reconnect ${this.o.email}\` once to allow archive, labels, read status and Trash. Nothing was changed.`;
+  }
+
+  /** Calls that change mail need gmail.modify; accounts connected with 0.1.0 only have read and compose. */
+  private async write(path: string, init: RequestInit): Promise<any> {
+    const scopes = this.o.loadCredential().scopes ?? [];
+    if (!scopes.includes(GMAIL_MODIFY_SCOPE)) throw new Error(this.reconnectHint());
+    try {
+      return await this.api(path, init);
+    } catch (e: any) {
+      if (e.status === 403) throw new Error(`Google refused the change (HTTP 403). ${this.reconnectHint()}`);
+      if (e.status === 404) throw new Error("Gmail no longer has this message. It may have been deleted; sync to refresh.");
+      throw e;
+    }
+  }
+
+  private async labels(refresh = false) {
+    if (!this.labelCache || refresh) {
+      const res = await this.api("labels");
+      this.labelCache = (res.labels ?? []).map((l: any) => ({ id: l.id, name: l.name, type: l.type }));
+    }
+    return this.labelCache!;
+  }
+
+  private async labelId(name: string, createMissing = false): Promise<string> {
+    const find = (list: { id: string; name: string }[]) =>
+      list.find((l) => l.id === name) ?? list.find((l) => l.name.toLowerCase() === name.toLowerCase());
+    let l = find(await this.labels()) ?? find(await this.labels(true));
+    if (!l) {
+      if (!createMissing) throw new Error(`Gmail has no label "${name}". Call list_folders to see the labels, or set create_missing to true to create it.`);
+      const created = await this.write("labels", { method: "POST", body: JSON.stringify({ name, labelListVisibility: "labelShow", messageListVisibility: "show" }) });
+      this.labelCache = null;
+      l = { id: created.id, name: created.name };
+    }
+    if (PROTECTED_LABELS.has(l.id)) throw new Error(`The ${l.id} label cannot be set or removed here. Use trash_emails or restore_emails for Trash.`);
+    return l.id;
+  }
+
+  private result(res: any): MailboxActionResult {
+    const labels: string[] = res.labelIds ?? [];
+    const location = labels.includes("TRASH") ? "trash" : labels.includes("INBOX") ? "inbox" : "archive (All Mail)";
+    return { providerId: res.id, labels, location };
+  }
+
+  async modify(id: string, action: MailboxAction): Promise<MailboxActionResult> {
+    const mod = (add: string[], remove: string[]) =>
+      this.write(`messages/${encodeURIComponent(id)}/modify`, { method: "POST", body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }) });
+    switch (action.kind) {
+      case "archive": return this.result(await mod([], ["INBOX"]));
+      case "trash": return this.result(await this.write(`messages/${encodeURIComponent(id)}/trash`, { method: "POST" }));
+      case "restore": {
+        await this.write(`messages/${encodeURIComponent(id)}/untrash`, { method: "POST" });
+        return this.result(await mod(["INBOX"], []));
+      }
+      case "read": return this.result(action.read ? await mod([], ["UNREAD"]) : await mod(["UNREAD"], []));
+      case "label": {
+        const add: string[] = [];
+        for (const n of action.add) add.push(await this.labelId(n, action.createMissing));
+        const remove: string[] = [];
+        for (const n of action.remove) remove.push(await this.labelId(n));
+        return this.result(await mod(add, remove));
+      }
+      case "move": {
+        const target = await this.labelId(action.folder);
+        const r = this.result(await mod([target], target === "INBOX" ? [] : ["INBOX"]));
+        return { ...r, location: action.folder };
+      }
+    }
+  }
+
+  async fetchMessage(id: string): Promise<NormalizedMessage | null> {
+    try {
+      const raw = await this.api(`messages/${encodeURIComponent(id)}?format=full`);
+      const labels: string[] = raw.labelIds ?? [];
+      if (labels.includes("DRAFT") || labels.includes("TRASH")) return null;
+      return parseGmailMessage(raw);
+    } catch (e: any) {
+      if (e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  async listFolders(): Promise<FolderInfo[]> {
+    const roles: Record<string, string> = { INBOX: "inbox", SENT: "sent", DRAFT: "drafts", TRASH: "trash", SPAM: "junk" };
+    return (await this.labels(true))
+      .filter((l) => l.id !== "CHAT" && !l.id.startsWith("CATEGORY_"))
+      .map((l) => ({ name: l.name, type: l.type === "user" ? "user" as const : "system" as const, ...(roles[l.id] ? { role: roles[l.id] } : {}) }));
+  }
+
+  async updateDraft(providerDraftId: string, d: DraftInput): Promise<ProviderDraft> {
+    const raw = base64url(await buildMime(this.o.email, d));
+    try {
+      const res = await this.api(`drafts/${encodeURIComponent(providerDraftId)}`, { method: "PUT", body: JSON.stringify({ id: providerDraftId, message: { raw, threadId: d.providerThreadId } }) });
+      return { providerDraftId: res.id ?? providerDraftId };
+    } catch (e: any) {
+      if (e.status === 404) throw new Error("This draft is no longer in Gmail (it may have been sent or discarded there).");
+      throw e;
+    }
+  }
+
+  async deleteDraft(providerDraftId: string): Promise<{ existed: boolean }> {
+    try {
+      await this.api(`drafts/${encodeURIComponent(providerDraftId)}`, { method: "DELETE" });
+      return { existed: true };
+    } catch (e: any) {
+      if (e.status === 404) return { existed: false };
+      throw e;
+    }
   }
 }
 

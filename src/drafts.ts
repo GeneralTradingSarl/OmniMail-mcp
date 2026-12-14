@@ -5,6 +5,7 @@ import type { Address, DraftInput } from "./types.js";
 import { getMessageRow } from "./query.js";
 import { normalizeEmail } from "./util/addr.js";
 import { stripQuoted } from "./util/text.js";
+import { mailboxChangesAllowed } from "./mailbox.js";
 
 /**
  * Drafting and the send gate.
@@ -14,7 +15,8 @@ import { stripQuoted } from "./util/text.js";
  *   1. the "allow_send" setting, which only the local CLI can turn on;
  *   2. a confirmation code returned by prepare_send for that exact draft, valid 10 minutes;
  *   3. confirm: true on the send call.
- * There is no delete, archive, move or forward tool.
+ * Changing a draft (update_draft) voids any code already issued for it, so a
+ * code always matches the exact text the user saw. There is no forward tool.
  */
 
 export interface CreateDraftParams {
@@ -132,4 +134,82 @@ export async function sendDraft(app: App, accountIds: string[], draftId: string,
   app.store.run("UPDATE drafts SET status = 'sent', sent_at = ?, confirmation_code = NULL WHERE id = ?", new Date().toISOString(), draftId);
   app.store.audit("mcp", "draft.send", d.account_id, { draftId, to: input.to.map((a) => a.email) });
   return { draftId, status: "sent", providerMessageId: res.providerMessageId };
+}
+
+function draftView(app: App, d: any, maxBody = 4000) {
+  const body: string = d.body;
+  return {
+    draftId: d.id,
+    account: app.accountViews().get(d.account_id)?.email,
+    status: d.status,
+    to: j<Address[]>(d.to_json, []).map((a) => a.email),
+    cc: j<Address[]>(d.cc_json, []).map((a) => a.email),
+    subject: d.subject,
+    body: body.length > maxBody ? body.slice(0, maxBody) + "…" : body,
+    threadedReplyTo: d.in_reply_to_ref ?? null,
+    createdAt: d.created_at,
+    updatedAt: d.updated_at ?? null,
+    sentAt: d.sent_at ?? null,
+    // Whether prepare_send has issued a code that is still valid. The code itself is never listed.
+    sendCodePending: !!d.confirmation_code && Date.parse(d.code_expires_at) > Date.now(),
+  };
+}
+
+export function listDrafts(app: App, accountIds: string[], p: { status?: "draft" | "sent" | "all"; limit?: number } = {}) {
+  const status = p.status ?? "draft";
+  const rows = app.store.all(
+    `SELECT * FROM drafts WHERE account_id IN (${accountIds.map(() => "?").join(",") || "NULL"}) ${status === "all" ? "" : "AND status = ?"}
+     ORDER BY COALESCE(updated_at, created_at) DESC LIMIT ?`,
+    ...accountIds, ...(status === "all" ? [] : [status]), Math.min(Math.max(p.limit ?? 50, 1), 200));
+  return { status, count: rows.length, drafts: rows.map((d) => draftView(app, d, 1000)) };
+}
+
+export interface UpdateDraftParams { to?: Address[]; cc?: Address[]; subject?: string; body?: string }
+
+export async function updateDraft(app: App, accountIds: string[], draftId: string, p: UpdateDraftParams) {
+  const d = loadDraft(app, accountIds, draftId);
+  if (d.status !== "draft") throw new Error(`Draft ${draftId} was already sent and cannot be changed.`);
+  if (p.to === undefined && p.cc === undefined && p.subject === undefined && p.body === undefined) throw new Error("Nothing to change: give to, cc, subject or body.");
+  if (p.to !== undefined && p.to.length === 0) throw new Error("A draft needs at least one recipient.");
+  const adapter = app.adapter(d.account_id);
+  if (!adapter.updateDraft) throw new Error("This account cannot update drafts yet.");
+  const headers = j<any>(d.headers, {});
+  const input: DraftInput = {
+    to: p.to ?? j(d.to_json, []), cc: p.cc ?? j(d.cc_json, []), subject: p.subject ?? d.subject, bodyText: p.body ?? d.body,
+    inReplyTo: headers.inReplyTo, references: headers.references, providerThreadId: headers.providerThreadId,
+  };
+  const previous = draftView(app, d, 100_000);
+  const res = await adapter.updateDraft(d.provider_draft_id, input);
+  app.store.run(
+    `UPDATE drafts SET provider_draft_id = ?, to_json = ?, cc_json = ?, subject = ?, body = ?, confirmation_code = NULL, code_expires_at = NULL, updated_at = ? WHERE id = ?`,
+    res.providerDraftId, JSON.stringify(input.to), JSON.stringify(input.cc), input.subject, input.bodyText, new Date().toISOString(), draftId,
+  );
+  app.store.audit("mcp", "draft.update", d.account_id, { draftId, to: input.to.map((a) => a.email) });
+  return {
+    ...draftView(app, loadDraft(app, accountIds, draftId), 100_000),
+    result: "updated, not sent",
+    previous: { to: previous.to, cc: previous.cc, subject: previous.subject, body: previous.body },
+    note: "Any confirmation code from an earlier prepare_send no longer works. To send this version, call prepare_send again.",
+    ...(res.warning ? { warning: res.warning } : {}),
+  };
+}
+
+export async function deleteDraft(app: App, accountIds: string[], draftId: string, confirm: boolean) {
+  mailboxChangesAllowed(app);
+  if (confirm !== true) throw new Error("confirm must be true. Nothing was deleted.");
+  const d = loadDraft(app, accountIds, draftId);
+  if (d.status !== "draft") throw new Error(`Draft ${draftId} was already sent; there is no draft left to delete.`);
+  const adapter = app.adapter(d.account_id);
+  if (!adapter.deleteDraft) throw new Error("This account cannot delete drafts yet.");
+  const content = draftView(app, d, 100_000);
+  const res = await adapter.deleteDraft(d.provider_draft_id);
+  app.store.run("DELETE FROM drafts WHERE id = ?", draftId);
+  app.store.audit("mcp", "draft.delete", d.account_id, { draftId, to: content.to, existedInMailbox: res.existed });
+  return {
+    draftId,
+    status: "deleted",
+    existedInMailbox: res.existed,
+    ...(res.existed ? {} : { note: "The draft was already gone from the mailbox (sent or discarded there). OmniMail's record of it was removed." }),
+    deletedContent: { account: content.account, to: content.to, cc: content.cc, subject: content.subject, body: content.body },
+  };
 }

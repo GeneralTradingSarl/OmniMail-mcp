@@ -1,6 +1,6 @@
 {
   "name": "omnimail-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.GeneralTradingSarl/omnimail-mcp",
   "description": "Open source MCP server that gives Claude and AI agents one secure inbox across all your email accounts: unified search over Gmail, Google Workspace, Yahoo, iCloud and IMAP, inbox triage, follow-up tracking, client opportunities and safe reply drafts. Local-first, encrypted, TypeScript.",
   "keywords": [

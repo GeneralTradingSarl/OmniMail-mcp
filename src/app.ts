@@ -56,6 +56,11 @@ export class App {
     return this.store.getSetting("allow_send") === "true";
   }
 
+  /** On unless the user ran `omnimail config mailbox-changes off`. Covers archive, Trash, labels, folders, read status and discarding drafts. */
+  get mailboxChangesEnabled(): boolean {
+    return this.store.getSetting("allow_mailbox_changes") !== "false";
+  }
+
   async close() {
     for (const a of this.adapters.values()) await a.close?.();
     this.store.close();

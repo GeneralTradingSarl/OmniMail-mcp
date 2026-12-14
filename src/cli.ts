@@ -103,7 +103,7 @@ async function reconnectGmail(app: App, idOrEmail: string) {
   if (a.provider !== "gmail") throw new Error(`${a.email} is not a Gmail account. For IMAP, run add-imap again after removing it, or update its app password.`);
   const old = app.accounts.credential(a.id) as Extract<Credential, { type: "oauth" }>;
   const t = await gmailSignIn(a.email, old.clientId, old.clientSecret);
-  app.accounts.updateCredential(a.id, { ...old, refreshToken: t.refreshToken, accessToken: t.accessToken, expiresAt: t.expiresAt });
+  app.accounts.updateCredential(a.id, { ...old, refreshToken: t.refreshToken, accessToken: t.accessToken, expiresAt: t.expiresAt, scopes: GMAIL_SCOPES });
   return a;
 }
 
@@ -120,11 +120,15 @@ const HELP = `omnimail: one MCP server for all your mailboxes
   omnimail key                         print a new random master key (store it in OMNIMAIL_MASTER_KEY)
   omnimail account add-gmail --email you@gmail.com [--client-id ID --client-secret SECRET]
   omnimail account add-imap  --email you@yahoo.com [--host imap.x --port 993 --smtp-host smtp.x --smtp-port 465 --user name]
-  omnimail account reconnect <email>   renew a Gmail sign-in (Google testing mode expires it after 7 days)
+  omnimail account reconnect <email>   renew a Gmail sign-in (Google testing mode expires it after 7 days;
+                                       also run it once after upgrading from 0.1.0 to allow archive, labels and Trash)
   omnimail account list
   omnimail account disable|enable|remove <email>
   omnimail sync                        fetch new mail for all enabled accounts
   omnimail config allow-send on|off    let Claude send confirmed drafts (off by default)
+  omnimail config mailbox-changes on|off
+                                       let Claude archive, label, move, mark read and trash mail (on by default;
+                                       Trash stays recoverable, there is no permanent delete)
   omnimail serve [--http --port 8787] [--sync-minutes 10] [--demo]
 
 Environment: OMNIMAIL_MASTER_KEY (or OMNIMAIL_PASSPHRASE), OMNIMAIL_HOME (default ~/.omnimail),
@@ -207,6 +211,12 @@ export async function main(argv = process.argv.slice(2)) {
       app.store.setSetting("allow_send", v === "on" ? "true" : "false");
       app.store.audit("cli", "config.allow_send", null, { value: v });
       log(`Sending confirmed drafts is now ${v}.`);
+    } else if (cmd === "config" && sub === "mailbox-changes") {
+      const v = rest[0];
+      if (v !== "on" && v !== "off") throw new Error("Use: omnimail config mailbox-changes on|off");
+      app.store.setSetting("allow_mailbox_changes", v === "on" ? "true" : "false");
+      app.store.audit("cli", "config.allow_mailbox_changes", null, { value: v });
+      log(`Mailbox changes (archive, labels, folders, read status, Trash, discarding drafts) are now ${v}.`);
     } else {
       console.log(HELP);
     }

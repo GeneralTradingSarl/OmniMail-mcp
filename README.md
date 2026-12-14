@@ -7,7 +7,7 @@
 
 **OmniMail is an open source Model Context Protocol (MCP) server that gives Claude, Claude Desktop, Claude Code and other MCP clients one secure, local-first inbox across all your email accounts.** Connect several Gmail, Google Workspace, Yahoo, iCloud, Zoho or any IMAP accounts, then ask your AI assistant to search every inbox at once, find what is waiting on you, track follow-ups and commitments, spot client opportunities and write reply drafts in the right account.
 
-It cannot send email unless you switch sending on yourself, and even then each message needs a one-time code and an explicit confirm. There is no delete, move or forward tool.
+It cannot send email unless you switch sending on yourself, and even then each message needs a one-time code and an explicit confirm. It can tidy your mailboxes when you ask (archive, move, label, mark read, move to Trash), but every change can be undone: nothing is ever permanently deleted, and there is no forward tool.
 
 **Status:** MVP. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
 
@@ -19,7 +19,8 @@ It cannot send email unless you switch sending on yourself, and even then each m
 - **Contact identity across addresses:** confirmed links only for the same address or your own decision; probable matches are shown with evidence and never merged on their own.
 - **Safe AI email drafts:** drafts are saved in the right mailbox and threaded with the original. Sending is off by default and gated three ways.
 - **Privacy first:** runs on your own computer, uses your own Google OAuth client, AES-256-GCM encrypted vault, no credentials ever returned to the AI.
-- **21 MCP tools**, a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
+- **Mailbox management you can undo:** archive, move to Trash and restore, mark read or unread, Gmail labels, move between folders, and list, edit or delete OmniMail's drafts. Never a permanent delete.
+- **31 MCP tools**, a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
 
 ## Example prompts
 
@@ -31,12 +32,13 @@ Once OmniMail is connected, ask your assistant things like:
 - "List the client opportunities from this week and suggest the next step for each."
 - "Draft a reply to Marc from the account he wrote to."
 - "Give me my weekly email report."
+- "Archive the newsletters I read this week, and mark the rest as read."
 
 ## How it works
 
 OmniMail runs on your own computer. Your AI client talks to it over the Model Context Protocol, and OmniMail keeps a local, searchable copy of your mail next to an encrypted vault for your account credentials.
 
-![OmniMail architecture: MCP clients, the OmniMail MCP server with 21 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
+![OmniMail architecture: MCP clients, the OmniMail MCP server with 31 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
 
 A background sync pulls new mail from each account, removes duplicates, links conversations across accounts, classifies each message and indexes it for full-text search. Every answer points back to its source messages.
 
@@ -63,12 +65,17 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 | People | Contacts with every known address. Confirmed links only for the same address or your own decision; other matches are shown as "probable" with evidence and never merged on their own. |
 | Intelligence | 12 categories and 5 priority levels from transparent rules (English and French), each with its reasons, always labelled as inferred. Waiting on me, waiting on them, commitments (verbatim quotes), opportunities with next step, daily and weekly reports. |
 | Memory | Notes on a contact, conversation or topic. "stated" and "inferred" notes must cite messages; you can list, correct and delete them. |
-| Drafts | Saved in the right mailbox, threaded with the original. |
-| Sending | Off by default. See [the send gate](#the-send-gate). There is no delete, move, archive or forward tool. |
+| Mailbox changes | Archive, move to Trash and restore, mark read or unread, add or remove Gmail labels, move to a folder. Only when you ask, at most 100 messages per call, every change audit-logged and undoable. See [Mailbox changes](#mailbox-changes). |
+| Drafts | Saved in the right mailbox, threaded with the original. OmniMail's own drafts can be listed, edited and deleted. |
+| Sending | Off by default. See [the send gate](#the-send-gate). There is no permanent delete and no forward tool. |
 
-## MCP tools (21)
+## MCP tools (31)
 
-`list_accounts`, `sync_accounts`, `search_emails`, `get_email`, `get_conversation`, `get_attachment`, `lookup_contact`, `decide_identity_link`, `waiting_on_me`, `waiting_on_them`, `find_commitments`, `find_opportunities`, `triage_inbox`, `intelligence_report`, `memory_save`, `memory_list`, `memory_update`, `memory_delete`, `create_draft`, `prepare_send`, `send_draft`.
+- **Read and search:** `list_accounts`, `sync_accounts`, `search_emails`, `get_email`, `get_conversation`, `get_attachment`, `lookup_contact`, `decide_identity_link`, `list_folders`.
+- **What needs attention:** `triage_inbox` (one pass over the inbox, grouped by what to do), `waiting_on_me` (mail you owe a reply), `waiting_on_them` (replies you are owed), `find_commitments` (promises quoted word for word), `find_opportunities` (leads and next steps), `intelligence_report` (the daily or weekly summary).
+- **Memory:** `memory_save`, `memory_list`, `memory_update`, `memory_delete`.
+- **Mailbox changes:** `archive_emails`, `trash_emails`, `restore_emails`, `set_read_status`, `label_emails` (Gmail), `move_emails`.
+- **Drafts and sending:** `create_draft`, `list_drafts`, `update_draft`, `delete_draft`, `prepare_send`, `send_draft`.
 
 ## Quick start with npm
 
@@ -112,7 +119,7 @@ git clone https://github.com/GeneralTradingSarl/omnimail-mcp.git
 cd omnimail-mcp
 npm install
 npm run build
-npm test                       # 37 tests on invented mailboxes, no network
+npm test                       # 54 tests on invented mailboxes, no network
 node dist/src/cli.js key       # prints a random 64-character master key
 ```
 
@@ -141,7 +148,7 @@ OmniMail uses an OAuth client that **you** own, so your mail never goes through 
 1. Go to the Google Cloud console and create a project (for example "OmniMail").
 2. APIs and Services > Library: enable the **Gmail API**.
 3. APIs and Services > OAuth consent screen: choose **External**, leave it in **Testing**, and add your own Google addresses as test users. In testing mode only those addresses can sign in.
-4. Add these two scopes: `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/gmail.compose`.
+4. Add these three scopes: `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/gmail.compose` and `https://www.googleapis.com/auth/gmail.modify` (archive, labels, read status and Trash; it cannot permanently delete mail).
 5. Credentials > Create credentials > OAuth client ID > Application type **Desktop app**. Copy the client ID and secret.
 6. Connect each Gmail account:
 
@@ -230,12 +237,34 @@ Sending needs all three, and fails closed otherwise:
 
 Every draft and send is written to the audit log.
 
+## Mailbox changes
+
+OmniMail can change your mailboxes when you ask, and every change can be undone:
+
+| Tool | What it does | How to undo it |
+| --- | --- | --- |
+| `archive_emails` | Gmail: removes the Inbox label. IMAP: moves to the Archive folder. | `move_emails` back to INBOX |
+| `trash_emails` | Moves to the provider's Trash. Needs `confirm: true`. | `restore_emails` with the ref it returns |
+| `restore_emails` | Takes messages out of Trash, back to the Inbox. | `trash_emails` |
+| `set_read_status` | Marks read or unread. | the same tool, the other way |
+| `label_emails` | Gmail only: adds or removes labels, can create a missing one. | the same tool, the other way |
+| `move_emails` | Moves to a folder (IMAP) or label (Gmail, leaving the Inbox). | `move_emails` back |
+| `update_draft` | Edits a draft OmniMail made. Voids any send code. | `update_draft` again (the old text is returned) |
+| `delete_draft` | Deletes a draft OmniMail made. Needs `confirm: true`. | `create_draft` with the returned text |
+
+- Nothing is permanently deleted. Gmail Trash empties itself after 30 days; on IMAP that depends on your provider.
+- At most 100 messages per call, and every change is written to the audit log.
+- On IMAP a move gives the message a new ref; the result tells you the new one and OmniMail keeps conversations and memory notes linked.
+- Turn all of this off with `node dist/src/cli.js config mailbox-changes off` (on again with `on`). Claude cannot change this setting.
+- **Upgrading from 0.1.0 with Gmail:** the new tools need the `gmail.modify` scope. Add it to your consent screen, then run `node dist/src/cli.js account reconnect you@gmail.com` once for each Gmail account. Until then reading keeps working and the new tools say what to do.
+
 ## Security model
 
 - Credentials are encrypted with AES-256-GCM. Each account has its own key (HKDF from the master key and the account id), and the account id is bound into the ciphertext, so one account's secret cannot be read as another's. The vault file is written with mode 600.
 - No tool returns credentials. Tools receive provider adapters, never secrets. Errors are scrubbed of tokens and passwords before they are stored or shown.
 - Every query is scoped to enabled accounts. Disabled accounts are invisible.
-- Gmail access is limited to read and compose; there is no delete scope.
+- Gmail access is limited to read, compose and modify. OmniMail never asks for the full-access scope that allows permanent deletion, and no tool deletes mail permanently: trash goes to the provider's Trash.
+- Mailbox changes can be switched off entirely with `omnimail config mailbox-changes off`.
 - The index (`omnimail.db`) holds mail text in plain form on your disk, like a mail client's cache. Use full-disk encryption on the machine that runs it.
 
 ## Limitations (honest list)

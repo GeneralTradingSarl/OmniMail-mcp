@@ -21,15 +21,53 @@ async function connect() {
   return { ...env, client, call };
 }
 
-test("mcp: exposes the expected tools and no tool to delete, move or add accounts", async () => {
+test("mcp: exposes the expected tools, and none that deletes permanently, forwards or adds accounts", async () => {
   const { client } = await connect();
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
-  assert.equal(names.length, 21);
-  for (const n of ["search_emails", "get_conversation", "waiting_on_me", "find_opportunities", "create_draft", "send_draft"]) assert.ok(names.includes(n), n);
-  assert.ok(!names.some((n) => /delete_email|trash|archive|move|add_account|remove_account|forward/.test(n)));
-  const send = tools.find((t) => t.name === "send_draft")!;
-  assert.equal(send.annotations?.destructiveHint, true);
+  assert.equal(names.length, 31);
+  for (const n of ["search_emails", "get_conversation", "waiting_on_me", "find_opportunities", "create_draft", "send_draft",
+    "archive_emails", "trash_emails", "restore_emails", "set_read_status", "label_emails", "move_emails", "list_folders",
+    "list_drafts", "update_draft", "delete_draft"]) assert.ok(names.includes(n), n);
+  assert.ok(!names.some((n) => /delete_email|purge|expunge|empty_trash|permanent|forward|add_account|remove_account/.test(n)));
+  const ann = (n: string) => tools.find((t) => t.name === n)!.annotations!;
+  for (const n of ["send_draft", "trash_emails", "delete_draft"]) assert.equal(ann(n).destructiveHint, true, n);
+  for (const n of ["archive_emails", "restore_emails", "set_read_status", "label_emails", "move_emails"]) assert.equal(ann(n).destructiveHint, false, n);
+  for (const n of ["list_folders", "list_drafts"]) assert.equal(ann(n).readOnlyHint, true, n);
+});
+
+test("mcp: trash and delete_draft refuse to run without confirm: true", async () => {
+  const { call, app } = await connect();
+  const ref = app.store.get("SELECT ref FROM messages WHERE provider_id = 'd1'")!.ref;
+  const noConfirm = await call("trash_emails", { refs: [ref] });
+  assert.equal(noConfirm.isError, true);
+  const falseConfirm = await call("trash_emails", { refs: [ref], confirm: false });
+  assert.equal(falseConfirm.isError, true);
+  assert.ok(app.store.get("SELECT 1 FROM messages WHERE ref = ?", ref), "still indexed, nothing changed");
+  const ok = await call("trash_emails", { refs: [ref], confirm: true });
+  assert.equal(ok.isError, false);
+  assert.equal(ok.json.changed, 1);
+  assert.equal(ok.json.results[0].restoreRef, ref);
+  const back = await call("restore_emails", { refs: [ref] });
+  assert.equal(back.json.changed, 1);
+  const d = await call("create_draft", { account: DEMO_ACCOUNTS.dev, to: [{ email: "kofi@mensah-trading.example" }], subject: "Quote", body: "Hello" });
+  const del = await call("delete_draft", { draft_id: d.json.draftId });
+  assert.equal(del.isError, true);
+  const listed = await call("list_drafts", {});
+  assert.equal(listed.json.count, 1);
+  assert.ok(!/confirmation_code|confirmationCode/.test(listed.text));
+});
+
+test("mcp: list_folders and label_emails work through the protocol", async () => {
+  const { call, app, mocks } = await connect();
+  const f = await call("list_folders", { accounts: [DEMO_ACCOUNTS.dev] });
+  assert.ok(f.json.accounts[0].folders.some((x: any) => x.name === "Clients" && x.type === "user"));
+  const ref = app.store.get("SELECT ref FROM messages WHERE provider_id = 'd1'")!.ref;
+  const empty = await call("label_emails", { refs: [ref] });
+  assert.equal(empty.isError, true);
+  const r = await call("label_emails", { refs: [ref], add: ["Clients"] });
+  assert.equal(r.json.changed, 1);
+  assert.ok(mocks.get(DEMO_ACCOUNTS.dev)!.peek("d1")!.labels.includes("Clients"));
 });
 
 test("mcp: list_accounts never returns credentials", async () => {

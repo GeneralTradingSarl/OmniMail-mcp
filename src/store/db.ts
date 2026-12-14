@@ -154,7 +154,8 @@ CREATE TABLE IF NOT EXISTS drafts (
   confirmation_code TEXT,
   code_expires_at TEXT,
   created_at TEXT NOT NULL,
-  sent_at TEXT
+  sent_at TEXT,
+  updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -181,6 +182,13 @@ export class Store {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Columns added after 0.1.0, for databases created by an older version. */
+  private migrate() {
+    const cols = new Set(this.all("PRAGMA table_info(drafts)").map((c) => c.name));
+    if (!cols.has("updated_at")) this.db.exec("ALTER TABLE drafts ADD COLUMN updated_at TEXT");
   }
 
   all(sql: string, ...params: any[]): Row[] {
