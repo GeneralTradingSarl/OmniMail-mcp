@@ -1,0 +1,14 @@
+# Security policy
+
+OmniMail handles mailbox credentials and mail content, so security reports are taken seriously.
+
+Please report a vulnerability privately through GitHub's "Report a vulnerability" button on the Security tab of this repository, not in a public issue. Include the steps to reproduce and the version or commit you tested.
+
+Never include real email content, addresses, OAuth tokens, app passwords or your master key in a report.
+
+## Design summary
+
+- Credentials are encrypted at rest with AES-256-GCM, with a separate key per account derived from your master key.
+- No MCP tool returns credentials, and errors are scrubbed of tokens and passwords.
+- Sending is off by default and needs a local setting, a one-time code and an explicit confirm.
+- There is no delete, move or forward tool.

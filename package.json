@@ -1,0 +1,61 @@
+{
+  "name": "omnimail-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open source MCP server that gives Claude and AI agents one secure inbox across all your email accounts: unified search over Gmail, Google Workspace, Yahoo, iCloud and IMAP, inbox triage, follow-up tracking, client opportunities and safe reply drafts. Local-first, encrypted, TypeScript.",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "claude",
+    "claude-desktop",
+    "ai-agent",
+    "email",
+    "gmail",
+    "imap",
+    "inbox",
+    "email-search",
+    "email-triage",
+    "typescript",
+    "local-first",
+    "google-workspace",
+    "email-automation",
+    "ai-assistant",
+    "productivity",
+    "claude-code"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GeneralTradingSarl/omnimail-mcp.git"
+  },
+  "homepage": "https://github.com/GeneralTradingSarl/omnimail-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/GeneralTradingSarl/omnimail-mcp/issues"
+  },
+  "type": "module",
+  "bin": {
+    "omnimail": "dist/src/cli.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --disable-warning=ExperimentalWarning --test dist/test/*.test.js",
+    "start": "node --disable-warning=ExperimentalWarning dist/src/cli.js serve"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "imapflow": "^2.12.4",
+    "mailparser": "^3.15.5",
+    "nodemailer": "^10.6.7",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "typescript": "^7.0.2"
+  }
+}
