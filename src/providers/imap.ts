@@ -258,6 +258,16 @@ export class ImapAdapter implements ProviderAdapter {
     }
   }
 
+  async createFolder(name: string): Promise<{ name: string; created: boolean }> {
+    const c = await this.conn();
+    const f = await this.folders(c);
+    const existing = f.all.find((x) => x.path === name) ?? f.all.find((x) => x.path.toLowerCase() === name.toLowerCase());
+    if (existing) return { name: existing.path, created: false };
+    if (!c.mailboxCreate) throw new Error("This mailbox cannot create folders through OmniMail. Nothing was changed.");
+    await c.mailboxCreate(name);
+    return { name, created: true };
+  }
+
   async fetchMessage(providerId: string): Promise<NormalizedMessage | null> {
     const c = await this.conn();
     const f = await this.folders(c);

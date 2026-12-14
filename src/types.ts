@@ -109,6 +109,8 @@ export interface ProviderAdapter {
   /** Read one message by provider id; null when it is gone, in Trash or a draft. */
   fetchMessage?(providerId: string): Promise<NormalizedMessage | null>;
   listFolders?(): Promise<FolderInfo[]>;
+  /** Create an empty folder (IMAP) or label (Gmail). created is false when it already existed. Only called by mailbox.ts. */
+  createFolder?(name: string): Promise<{ name: string; created: boolean }>;
   /** Replace a saved (unsent) draft's content. May return a new provider draft id. */
   updateDraft?(providerDraftId: string, draft: DraftInput): Promise<ProviderDraft>;
   /** Discard a saved (unsent) draft. existed is false when it was already gone from the mailbox. */

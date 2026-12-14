@@ -135,6 +135,42 @@ export async function applyMailboxAction(app: App, accountIds: string[], refs: s
   };
 }
 
+/** Longest folder or label name OmniMail will create (Gmail allows 225 characters). */
+export const MAX_FOLDER_NAME = 200;
+
+/**
+ * Create an empty folder (IMAP) or label (Gmail) in each given account.
+ * Idempotent: a folder that already exists (any letter case) is reported, not made twice.
+ * Creating a folder moves no mail, and OmniMail never deletes folders.
+ */
+export async function createFolder(app: App, accountIds: string[], name: string) {
+  mailboxChangesAllowed(app);
+  const folder = name.trim();
+  if (!folder) throw new Error("Give the folder or label name. Nothing was changed.");
+  if (folder.length > MAX_FOLDER_NAME) throw new Error(`A folder name can be at most ${MAX_FOLDER_NAME} characters. Nothing was changed.`);
+  if (/[\u0000-\u001f\u007f]/.test(folder)) throw new Error("A folder name cannot contain control characters. Nothing was changed.");
+  if (!accountIds.length) throw new Error("No enabled account to create the folder in. Nothing was changed.");
+  const views = app.accountViews();
+  const results: any[] = [];
+  for (const id of [...new Set(accountIds)]) {
+    const v = views.get(id);
+    try {
+      const a = app.adapter(id);
+      if (!a.createFolder) throw new Error(`${v?.provider ?? "This"} accounts cannot create folders through OmniMail yet.`);
+      const r = await a.createFolder(folder);
+      if (r.created) app.store.audit("mcp", "mailbox.create_folder", id, { folder: r.name });
+      results.push({ account: v?.email, ok: true, kind: v?.provider === "gmail" ? "label" : "folder", folder: r.name, created: r.created, ...(r.created ? {} : { note: "It already existed, so nothing was created." }) });
+    } catch (e) {
+      results.push({ account: v?.email, ok: false, folder, error: safeError(e) });
+    }
+  }
+  const created = results.filter((r) => r.ok && r.created).length;
+  return {
+    action: "create_folder", created, existing: results.filter((r) => r.ok && !r.created).length, failed: results.filter((r) => !r.ok).length, results,
+    note: created ? "The folder is empty. Use organize_emails with action move to file messages into it. OmniMail never deletes folders; the user can remove one in their mail app." : undefined,
+  };
+}
+
 export async function listFolders(app: App, accountIds: string[]) {
   const views = app.accountViews();
   const out: any[] = [];

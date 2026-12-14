@@ -263,3 +263,30 @@ test("mcp: get_attachment returns text attachments inline", async () => {
   assert.equal(r.isError, false);
   assert.match(r.text, /profit_factor/);
 });
+
+test("mcp: organize_emails create_folder makes an empty folder in the named accounts and checks its arguments", async () => {
+  const { call, app, mocks } = await connect();
+  const ref = app.store.get("SELECT ref FROM messages WHERE provider_id = 'd1'")!.ref;
+  const dev = mocks.get(DEMO_ACCOUNTS.dev)!;
+  for (const bad of [
+    { action: "create_folder" },
+    { action: "create_folder", folder: "Projects" },
+    { action: "create_folder", folder: "Projects", refs: [ref], accounts: [DEMO_ACCOUNTS.dev] },
+    { action: "create_folder", folder: "Projects", create_missing: true, accounts: [DEMO_ACCOUNTS.dev] },
+    { action: "create_folder", folder: "Projects", accounts: ["nobody@nowhere.example"] },
+    { action: "archive" },
+    { action: "archive", refs: [ref], accounts: [DEMO_ACCOUNTS.dev] },
+  ]) {
+    const r = await call("organize_emails", bad);
+    assert.equal(r.isError, true, JSON.stringify(bad));
+  }
+  assert.ok(!dev.userLabels.has("Projects"), "nothing was created by a refused call");
+  const ok = await call("organize_emails", { action: "create_folder", folder: "Projects", accounts: [DEMO_ACCOUNTS.dev] });
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(ok.json.created, 1);
+  assert.equal(ok.json.results[0].account, DEMO_ACCOUNTS.dev);
+  assert.ok(dev.userLabels.has("Projects"));
+  for (const other of [DEMO_ACCOUNTS.bots, DEMO_ACCOUNTS.perso]) assert.ok(!mocks.get(other)!.userLabels.has("Projects"), other);
+  const mv = await call("organize_emails", { refs: [ref], action: "move", folder: "Projects" });
+  assert.equal(mv.json.changed, 1, "the new folder can be used right away without create_missing");
+});
