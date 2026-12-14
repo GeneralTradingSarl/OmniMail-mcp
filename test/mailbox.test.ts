@@ -16,7 +16,7 @@ test("archive: leaves the inbox, stays searchable, is audited and can be undone"
   const r = await applyMailboxAction(app, ids, [ref], { kind: "archive" });
   assert.equal(r.changed, 1);
   assert.equal(r.results[0].location, "archive");
-  assert.match(r.undo!, /restore_emails/);
+  assert.match(r.undo!, /organize_emails with action restore/);
   assert.ok(!mocks.get(DEMO_ACCOUNTS.dev)!.peek("d1")!.labels.includes("INBOX"));
   assert.ok(!JSON.parse(row(app, "d1").labels).includes("INBOX"), "local labels follow the mailbox");
   assert.ok(searchMessages(app.store, ids, app.accountViews(), { text: "order blocks" }).some((x) => x.ref === ref));

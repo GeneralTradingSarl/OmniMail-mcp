@@ -12,25 +12,33 @@ import { CATEGORIES, PRIORITIES } from "../intel/classify.js";
 import { deleteNote, listNotes, saveNote, updateNote } from "../memory.js";
 import { createDraft, deleteDraft, listDrafts, prepareSend, sendDraft, updateDraft } from "../drafts.js";
 import { applyMailboxAction, listFolders, MAX_BATCH } from "../mailbox.js";
+import type { MailboxAction } from "../types.js";
 import { syncAll } from "../sync.js";
 import { safeError } from "../sync.js";
+import { VERSION } from "../version.js";
 
 export const SERVER_INSTRUCTIONS = `OmniMail gives you one view over all of the user's connected mailboxes.
 - Every message has a ref like "acc_x:id". Cite refs (and the account they belong to) when you state facts from mail, so the user can check them.
 - Fields under "inferred" (category, priority, waiting-on status, opportunity, probable identity) are OmniMail's rule-based guesses. Say so when you rely on them, and read the message when it matters.
 - Identity: "confirmed" means same address or confirmed by the user. "probable" is a guess with evidence. Never present a probable match as the same person.
 - Never invent mail content, dates, senders or commitments. If a search finds nothing, say what you searched and in which accounts.
-- create_draft only saves a draft. Sending needs prepare_send, the user's explicit go-ahead on the full message and recipients, then send_draft with the code. update_draft voids any earlier code.
-- Mailbox changes (archive_emails, trash_emails, restore_emails, set_read_status, label_emails, move_emails, delete_draft) change the user's real mailbox. Do them only when the user asked. Before trashing, or before changing more than a few messages, show the user which ones (subject, sender, account) and get their go-ahead. trash_emails moves mail to the provider's Trash, which is recoverable; there is no permanent delete. Every result says how to undo it.
-- Which "what needs attention" tool: triage_inbox = new messages one by one; waiting_on_me = threads where you owe a reply; waiting_on_them = threads where you are owed a reply; find_commitments = promises quoted from mail; find_opportunities = leads and deals; intelligence_report = one digest that combines them.
-- Memory notes: kind "stated" (written in a message) and "inferred" (your interpretation) must cite message refs; kind "user" is what the user told you.`;
+- save_draft only saves a draft. Sending needs prepare_send, the user's explicit go-ahead on the full message and recipients, then send_draft with the code. Editing a draft with save_draft voids any earlier code.
+- Mailbox changes (organize_emails, trash_emails, delete_draft) change the user's real mailbox. Do them only when the user asked. Before trashing, or before changing more than a few messages, show the user which ones (subject, sender, account) and get their go-ahead. trash_emails moves mail to the provider's Trash, which is recoverable; there is no permanent delete. Every result says how to undo it.
+- Three tools answer "what needs attention", each from one angle: triage_inbox = what came in (message by message); track_followups = what is owed (unanswered replies, promises quoted from mail, or leads and deals); summarize_inbox = one daily or weekly digest that combines them.
+- Accounts are added and removed only with the omnimail command line on the user's computer, so credentials never pass through a tool. check_accounts shows them.
+- Notes (manage_notes): kind "stated" (written in a message) and "inferred" (your interpretation) must cite message refs; kind "user" is what the user told you.`;
 
 const accountsArg = z.array(z.string()).optional().describe("Limit to these accounts (email or id). Default: all enabled accounts.");
+const sinceDaysArg = z.number().min(1).max(365).optional().describe("Only look at conversations active in the last this many days.");
+const recipientArg = z.object({
+  email: z.string().email().describe("Email address"),
+  name: z.string().optional().describe("Display name (optional)"),
+});
 
 type Json = Record<string, unknown> | unknown[];
 
 export function buildServer(app: App): McpServer {
-  const server = new McpServer({ name: "omnimail", version: "0.2.0" }, { instructions: SERVER_INSTRUCTIONS });
+  const server = new McpServer({ name: "omnimail", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
 
   const ok = (data: Json) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
   const fail = (e: unknown) => ({ isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error: safeError(e) }) }] });
@@ -41,30 +49,39 @@ export function buildServer(app: App): McpServer {
   const views = () => app.accountViews();
   const RO = { readOnlyHint: true, openWorldHint: false } as const;
 
-  server.registerTool("list_accounts", {
-    title: "List connected mailboxes",
-    description: "Connected email accounts with provider, enabled state, message counts, last sync time and any sync error. Credentials are never returned.",
-    inputSchema: {},
-    annotations: RO,
-  }, wrap(() => app.accounts.list().map((a) => {
-    const c = app.store.get("SELECT COUNT(*) AS n, MIN(date) AS oldest, MAX(date) AS newest FROM messages WHERE account_id = ?", a.id);
-    return {
-      id: a.id, email: a.email, provider: a.provider, enabled: a.enabled, aliases: a.aliases,
-      messagesIndexed: c?.n ?? 0, oldestIndexed: c?.oldest ?? null, newestIndexed: c?.newest ?? null,
-      lastSync: a.lastSyncAt ?? null, syncStatus: a.lastSyncStatus ?? "never", syncError: a.lastError ?? undefined,
-    };
-  })));
+  // ---------- accounts ----------
 
-  server.registerTool("sync_accounts", {
-    title: "Sync mailboxes now",
-    description: "Fetch new mail from the providers into the local index. Runs automatically in the background too; call this when the user wants the very latest.",
-    inputSchema: { accounts: accountsArg },
+  server.registerTool("check_accounts", {
+    title: "Check connected mailboxes",
+    description: "Show the connected email accounts: provider, enabled state, how much mail is indexed, last sync time and any sync error. Optionally sync first (sync: true) to fetch the newest mail, and list each account's folders or Gmail labels (include_folders: true) before organize_emails. Credentials are never returned. Accounts are added or removed only with the omnimail command line, never through a tool.",
+    inputSchema: {
+      accounts: accountsArg,
+      sync: z.boolean().optional().describe("Fetch new mail from the providers into the local index first (default false). Background sync runs anyway; use this when the user wants the very latest."),
+      include_folders: z.boolean().optional().describe("Also list each enabled account's folders (IMAP) or labels (Gmail), with their role and whether the user made them (default false)."),
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, wrap(async (a: { accounts?: string[] }) => ({ results: await syncAll(app, scope(a.accounts)) })));
+  }, wrap(async (a: { accounts?: string[]; sync?: boolean; include_folders?: boolean }) => {
+    const chosen = a.accounts?.length ? scope(a.accounts) : null;
+    const synced = a.sync ? await syncAll(app, chosen ?? scope()) : undefined;
+    const folders = a.include_folders ? (await listFolders(app, chosen ?? scope())).accounts : [];
+    const accounts = app.accounts.list().filter((acc) => !chosen || chosen.includes(acc.id)).map((acc) => {
+      const c = app.store.get("SELECT COUNT(*) AS n, MIN(date) AS oldest, MAX(date) AS newest FROM messages WHERE account_id = ?", acc.id);
+      const f = folders.find((x: any) => x.account === acc.email);
+      return {
+        id: acc.id, email: acc.email, provider: acc.provider, enabled: acc.enabled, aliases: acc.aliases,
+        messagesIndexed: c?.n ?? 0, oldestIndexed: c?.oldest ?? null, newestIndexed: c?.newest ?? null,
+        lastSync: acc.lastSyncAt ?? null, syncStatus: acc.lastSyncStatus ?? "never", syncError: acc.lastError ?? undefined,
+        ...(f ? (f.error ? { foldersError: f.error } : { folderKind: f.kind, folders: f.folders }) : {}),
+      };
+    });
+    return { accounts, ...(synced ? { sync: synced } : {}) };
+  }));
+
+  // ---------- reading ----------
 
   server.registerTool("search_emails", {
     title: "Search all mailboxes",
-    description: "Full-text and filtered search across every connected account at once. Turn the user's question into keywords (several wordings with match 'any' when unsure) plus filters. Copies of one message received in several accounts are merged, with 'alsoIn'. Each result has a source ref.",
+    description: "Full-text and filtered search across every connected account at once. Turn the user's question into keywords (several wordings with match 'any' when unsure) plus filters. Copies of one message received in several accounts are merged, with 'alsoIn'. Each result has a source ref; open one with read_email.",
     inputSchema: {
       query: z.string().optional().describe("Keywords. Matches subject, body, names/addresses and attachment names. Accents ignored."),
       match: z.enum(["all", "any"]).optional().describe("all = every keyword (default); any = at least one"),
@@ -74,10 +91,10 @@ export function buildServer(app: App): McpServer {
       after: z.string().optional().describe("ISO date, inclusive"),
       before: z.string().optional().describe("ISO date, exclusive"),
       category: z.enum(CATEGORIES).optional().describe("Inferred category filter"),
-      priority: z.enum(PRIORITIES).optional(),
+      priority: z.enum(PRIORITIES).optional().describe("Inferred priority filter"),
       direction: z.enum(["in", "out"]).optional().describe("in = received, out = sent by the user"),
-      has_attachment: z.boolean().optional(),
-      limit: z.number().int().min(1).max(100).optional(),
+      has_attachment: z.boolean().optional().describe("true = only messages with attachments"),
+      limit: z.number().int().min(1).max(100).optional().describe("Maximum results (default 20)"),
     },
     annotations: RO,
   }, wrap((a: any) => {
@@ -89,24 +106,25 @@ export function buildServer(app: App): McpServer {
     return { searchedAccounts: ids.map((i) => views().get(i)?.email), count: results.length, results };
   }));
 
-  server.registerTool("get_email", {
-    title: "Read one email",
-    description: "Full message by ref: headers, body, attachments list, the accounts holding copies, and OmniMail's inferred labels with their reasons.",
-    inputSchema: { ref: z.string(), max_chars: z.number().int().min(500).max(100000).optional() },
+  server.registerTool("read_email", {
+    title: "Read an email or its whole conversation",
+    description: "Read one message in full (headers, body, attachment list, accounts holding copies, inferred labels with their reasons), or with thread: true the whole conversation in date order across accounts, with quoted history removed, who it is waiting on and any notes. A conversation id (conv_...) always returns the whole conversation. Open an attachment with get_attachment.",
+    inputSchema: {
+      ref: z.string().min(1).describe("A message ref (acc_x:id) from search or triage, or a conversation id (conv_...)"),
+      thread: z.boolean().optional().describe("true = return the whole conversation this message belongs to (default false)"),
+      max_chars: z.number().int().min(200).max(100000).optional().describe("Body length limit: for one message (default 20000), or per message in a conversation (default 4000, at most 20000)"),
+    },
     annotations: RO,
-  }, wrap((a: { ref: string; max_chars?: number }) => getMessage(app.store, scope(), views(), a.ref, a.max_chars)));
-
-  server.registerTool("get_conversation", {
-    title: "Read a whole conversation",
-    description: "All messages of a conversation in date order, across accounts (a thread that reached two of the user's mailboxes is one conversation). Quoted history is removed from each message. Also returns who it is waiting on and any memory notes.",
-    inputSchema: { conversation: z.string().describe("A conversation id (conv_...) or any message ref in it"), max_chars_per_message: z.number().int().min(200).max(20000).optional() },
-    annotations: RO,
-  }, wrap((a: { conversation: string; max_chars_per_message?: number }) => getConversation(app.store, scope(), views(), a.conversation, a.max_chars_per_message)));
+  }, wrap((a: { ref: string; thread?: boolean; max_chars?: number }) => {
+    const whole = a.thread === true || a.ref.startsWith("conv_");
+    if (whole) return getConversation(app.store, scope(), views(), a.ref, a.max_chars === undefined ? undefined : Math.min(a.max_chars, 20000));
+    return getMessage(app.store, scope(), views(), a.ref, a.max_chars);
+  }));
 
   server.registerTool("get_attachment", {
     title: "Open an attachment",
-    description: "Download an attachment from its provider. Text formats come back as text; images and PDFs up to 5 MB come back as content Claude can read; other files are saved to the user's computer and the path is returned.",
-    inputSchema: { attachment_id: z.number().int() },
+    description: "Open an attachment listed by read_email: download it from its provider. Text formats come back as text; images and PDFs up to 5 MB come back as content Claude can read; other files are saved to the user's computer and the path is returned.",
+    inputSchema: { attachment_id: z.number().int().describe("Attachment id from read_email's attachment list") },
     annotations: { readOnlyHint: true, openWorldHint: true },
   }, async (a: { attachment_id: number }) => {
     try {
@@ -133,9 +151,11 @@ export function buildServer(app: App): McpServer {
     } catch (e) { return fail(e); }
   });
 
+  // ---------- people ----------
+
   server.registerTool("lookup_contact", {
     title: "Who is this person to me?",
-    description: "Find a person by name or address. Returns every address known for them, which of the user's accounts they wrote to or got mail from, message counts, first and last contact, recent conversations, confirmed identities, probable matches (with evidence, not merged) and memory notes.",
+    description: "Find a person by name or address. Returns every address known for them, which of the user's accounts they wrote to or got mail from, message counts, first and last contact, recent conversations, confirmed identities, probable matches (with evidence, not merged; resolve_contact_match records the user's decision) and notes.",
     inputSchema: { query: z.string().describe("Name or email address") },
     annotations: RO,
   }, wrap((a: { query: string }) => {
@@ -180,48 +200,31 @@ export function buildServer(app: App): McpServer {
     return { query: a.query, found: people.length, people };
   }));
 
-  server.registerTool("decide_identity_link", {
+  server.registerTool("resolve_contact_match", {
     title: "Confirm or reject that two contacts are one person",
-    description: "Record the user's decision on a probable match. Only call this when the user has said so. Confirmed contacts are then treated as one person in lookups.",
-    inputSchema: { contact_a: z.string(), contact_b: z.string(), decision: z.enum(["confirmed", "rejected"]) },
+    description: "Record the user's decision on a probable match shown by lookup_contact. Only call this when the user has said so. Confirmed contacts are then treated as one person in lookups; rejected ones stop being suggested.",
+    inputSchema: {
+      contact_a: z.string().describe("First contact id (ct_...)"),
+      contact_b: z.string().describe("Second contact id (ct_...)"),
+      decision: z.enum(["confirmed", "rejected"]).describe("confirmed = same person; rejected = different people"),
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, wrap((a: { contact_a: string; contact_b: string; decision: "confirmed" | "rejected" }) => {
     decideLink(app.store, a.contact_a, a.contact_b, a.decision);
     return { ok: true, ...a };
   }));
 
-  server.registerTool("waiting_on_me", {
-    title: "Who is waiting for my reply?",
-    description: "Replies the user owes. Conversation-level: threads where the last message came from a real person (not a newsletter or robot), asks something or concerns business, a job or money, and the user has not answered. Sorted by inferred importance. Use it for \"who is waiting for me?\". For replies the user is owed, use waiting_on_them; for every new message, use triage_inbox.",
-    inputSchema: { accounts: accountsArg, min_hours: z.number().min(0).optional(), since_days: z.number().min(1).max(365).optional() },
-    annotations: RO,
-  }, wrap((a: any) => ({ items: awaitingMyReply(app.store, scope(a.accounts), views(), { minHours: a.min_hours, sinceDays: a.since_days }) })));
-
-  server.registerTool("waiting_on_them", {
-    title: "Who has not answered me?",
-    description: "Replies the user is owed. Conversation-level: threads where the user wrote last (a question, a proposal, a quote, an invoice) and got no answer after min_days (default 3). Use it to plan follow-ups. For replies the user owes, use waiting_on_me.",
-    inputSchema: { accounts: accountsArg, min_days: z.number().min(0).optional(), since_days: z.number().min(1).max(365).optional() },
-    annotations: RO,
-  }, wrap((a: any) => ({ items: awaitingTheirReply(app.store, scope(a.accounts), views(), { minDays: a.min_days, sinceDays: a.since_days }) })));
-
-  server.registerTool("find_commitments", {
-    title: "Promises made in mail",
-    description: "Promises, quoted sentence by sentence: what the user promised (\"I will send...\") or what someone promised the user (\"I will pay...\"). Each quote is verbatim from the cited message; whether it is still open is inferred. Unlike waiting_on_me and waiting_on_them, it reads inside messages for deadlines and deliverables, not at who wrote last.",
-    inputSchema: { who: z.enum(["you", "them", "both"]).optional(), accounts: accountsArg, since_days: z.number().min(1).max(365).optional() },
-    annotations: RO,
-  }, wrap((a: any) => ({ items: commitments(app.store, scope(a.accounts), views(), { who: a.who, sinceDays: a.since_days }) })));
-
-  server.registerTool("find_opportunities", {
-    title: "Business opportunities",
-    description: "Leads and deals only: conversations that look like quotes, pricing questions, work requests or partnerships (and job offers if include_jobs). Each comes with the contact, account(s), dates, who it is waiting on, why it was flagged, a suggested next step and sources. Use it for sales and business follow-up; for all unanswered mail, use waiting_on_me.",
-    inputSchema: { accounts: accountsArg, since_days: z.number().min(1).max(365).optional(), include_jobs: z.boolean().optional(), only_unanswered: z.boolean().optional() },
-    annotations: RO,
-  }, wrap((a: any) => ({ items: opportunities(app.store, scope(a.accounts), views(), { sinceDays: a.since_days, includeJobs: a.include_jobs, onlyUnanswered: a.only_unanswered }) })));
+  // ---------- what needs attention ----------
 
   server.registerTool("triage_inbox", {
-    title: "Triage recent mail",
-    description: "New mail, message by message: everything received in the last since_hours (default 24) across accounts, with inferred category and priority (critical, important, follow_up, informational, low) and the reasons for each, most important first. Use it for \"what came in?\". It does not look at who owes a reply (waiting_on_me) and does not summarize (intelligence_report).",
-    inputSchema: { accounts: accountsArg, since_hours: z.number().min(1).max(24 * 30).optional(), min_priority: z.enum(PRIORITIES).optional(), limit: z.number().int().min(1).max(200).optional() },
+    title: "Triage new mail",
+    description: "What came in: every message received in the last since_hours (default 24) across accounts, one by one, with inferred category and priority (critical, important, follow_up, informational, low) and the reasons for each, most important first. Use it for \"what's new?\". For what is owed (replies, promises, leads) use track_followups; for a digest use summarize_inbox.",
+    inputSchema: {
+      accounts: accountsArg,
+      since_hours: z.number().min(1).max(24 * 30).optional().describe("How far back to look, in hours (default 24, at most 720)"),
+      min_priority: z.enum(PRIORITIES).optional().describe("Only this priority and higher"),
+      limit: z.number().int().min(1).max(200).optional().describe("Maximum messages (default 50)"),
+    },
     annotations: RO,
   }, wrap((a: any) => {
     const ids = scope(a.accounts);
@@ -243,175 +246,223 @@ export function buildServer(app: App): McpServer {
     };
   }));
 
-  server.registerTool("intelligence_report", {
-    title: "Daily or weekly email report",
-    description: "One digest instead of several calls: sync status, volumes per account, what needs attention, new and moving opportunities, who waits on whom and money-related mail; the weekly one adds new contacts, follow-up rate and trends. Use it for a daily or weekly briefing; use the single-purpose tools (triage_inbox, waiting_on_me, waiting_on_them, find_opportunities) to dig into one part.",
-    inputSchema: { kind: z.enum(["daily", "weekly"]), accounts: accountsArg },
-    annotations: RO,
-  }, wrap((a: { kind: "daily" | "weekly"; accounts?: string[] }) => report(app.store, scope(a.accounts), views(), a.kind)));
-
-  server.registerTool("memory_save", {
-    title: "Remember something",
-    description: "Save a short note about a contact, a conversation or a topic. kind 'stated' = written in a message, 'inferred' = your interpretation; both must cite message refs. kind 'user' = the user told you.",
+  server.registerTool("track_followups", {
+    title: "Track what is owed",
+    description: [
+      "What is owed, conversation by conversation, in one of three kinds:",
+      "kind \"replies\": threads where the last message is unanswered. owed_by me = a real person (not a newsletter or robot) wrote last and asks something or concerns business, a job or money; owed_by them = the user wrote last (a question, proposal, quote or invoice) and got no answer.",
+      "kind \"promises\": sentences quoted verbatim from mail where the user promised something (owed_by me) or someone promised the user (owed_by them); whether each is still open is inferred.",
+      "kind \"leads\": conversations that look like quotes, pricing questions, work requests or partnerships (job offers with include_jobs), with a suggested next step; owed_by me = the user must answer, them = waiting on the other side.",
+      "Every item cites its source messages. For new mail use triage_inbox; for a digest use summarize_inbox.",
+    ].join(" "),
     inputSchema: {
-      subject_type: z.enum(["contact", "conversation", "topic"]),
-      subject_id: z.string().describe("contact id (ct_...), conversation id (conv_...), or a short topic name"),
-      text: z.string().min(1).max(2000),
-      kind: z.enum(["stated", "inferred", "user"]),
-      sources: z.array(z.string()).optional().describe("Message refs the note is based on"),
+      kind: z.enum(["replies", "promises", "leads"]).describe("replies = unanswered threads; promises = commitments quoted from mail; leads = business opportunities"),
+      owed_by: z.enum(["me", "them", "both"]).optional().describe("me = the user owes it; them = someone owes the user; both = all (default)"),
+      accounts: accountsArg,
+      since_days: sinceDaysArg,
+      min_age_hours: z.number().min(0).optional().describe("replies only: how long a thread must have waited (default 0 for owed_by me, 72 for owed_by them)"),
+      include_jobs: z.boolean().optional().describe("leads only: also include job offers (default false)"),
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, wrap((a: any) => saveNote(app.store, scope(), { subjectType: a.subject_type, subjectId: a.subject_id, text: a.text, kind: a.kind, sources: a.sources })));
-
-  server.registerTool("memory_list", {
-    title: "Show remembered notes",
-    description: "List memory notes, optionally for one contact, conversation or topic, or containing some text. Each shows its kind and sources.",
-    inputSchema: { subject_type: z.enum(["contact", "conversation", "topic"]).optional(), subject_id: z.string().optional(), text: z.string().optional() },
     annotations: RO,
-  }, wrap((a: any) => ({ notes: listNotes(app.store, { subjectType: a.subject_type, subjectId: a.subject_id, text: a.text }) })));
+  }, wrap((a: { kind: "replies" | "promises" | "leads"; owed_by?: "me" | "them" | "both"; accounts?: string[]; since_days?: number; min_age_hours?: number; include_jobs?: boolean }) => {
+    const ids = scope(a.accounts);
+    const v = views();
+    const owedBy = a.owed_by ?? "both";
+    if (a.kind === "replies") {
+      const items: any[] = [];
+      if (owedBy !== "them") items.push(...awaitingMyReply(app.store, ids, v, { minHours: a.min_age_hours, sinceDays: a.since_days }).map((x: any) => ({ owedBy: "me", ...x })));
+      if (owedBy !== "me") items.push(...awaitingTheirReply(app.store, ids, v, { minDays: a.min_age_hours === undefined ? undefined : a.min_age_hours / 24, sinceDays: a.since_days }).map((x: any) => ({ owedBy: "them", ...x })));
+      return { kind: a.kind, owedBy, count: items.length, items };
+    }
+    if (a.kind === "promises") {
+      const who = owedBy === "me" ? "you" : owedBy;
+      const items = commitments(app.store, ids, v, { who, sinceDays: a.since_days });
+      return { kind: a.kind, owedBy, count: items.length, items };
+    }
+    const items = opportunities(app.store, ids, v, { sinceDays: a.since_days, includeJobs: a.include_jobs })
+      .filter((o: any) => owedBy === "both" || o.waitingOn === (owedBy === "me" ? "you" : "them"));
+    return { kind: a.kind, owedBy, count: items.length, items };
+  }));
 
-  server.registerTool("memory_update", {
-    title: "Correct a note",
-    description: "Replace the text of a memory note (for example after the user corrects it).",
-    inputSchema: { id: z.number().int(), text: z.string().min(1).max(2000), kind: z.enum(["stated", "inferred", "user"]).optional() },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-  }, wrap((a: any) => updateNote(app.store, a.id, a.text, a.kind)));
-
-  server.registerTool("memory_delete", {
-    title: "Forget a note",
-    description: "Delete one memory note. Only OmniMail's own note is removed; no email is touched.",
-    inputSchema: { id: z.number().int() },
-    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-  }, wrap((a: { id: number }) => deleteNote(app.store, a.id)));
-
-  server.registerTool("create_draft", {
-    title: "Save a draft (does not send)",
-    description: "Save a draft in the right mailbox. For a reply, pass reply_to_ref: the draft goes to the account that received the message, threads with it, and quotes it. Write the body yourself in the user's voice. Nothing is sent.",
+  server.registerTool("summarize_inbox", {
+    title: "Daily or weekly email digest",
+    description: "One digest instead of several calls: sync status, volumes per account, important new mail, new and moving leads, who waits on whom and money-related mail; the weekly one adds new contacts, reply rate and trends. Use it for a daily or weekly briefing. To dig into one part, use triage_inbox (new mail) or track_followups (replies, promises, leads).",
     inputSchema: {
-      body: z.string().min(1),
-      reply_to_ref: z.string().optional(),
-      reply_all: z.boolean().optional(),
-      account: z.string().optional().describe("Sending account (email or id). Required for a new message; for a reply it defaults to the receiving account."),
-      to: z.array(z.object({ email: z.string().email(), name: z.string().optional() })).optional(),
-      cc: z.array(z.object({ email: z.string().email(), name: z.string().optional() })).optional(),
-      subject: z.string().optional(),
-      quote_original: z.boolean().optional(),
+      period: z.enum(["daily", "weekly"]).describe("daily = the last 24 hours; weekly = the last 7 days, compared with the 7 before"),
+      accounts: accountsArg,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-  }, wrap(async (a: any) => createDraft(app, scope(), {
-    body: a.body, replyToRef: a.reply_to_ref, replyAll: a.reply_all, account: a.account,
-    to: a.to?.map((x: any) => ({ email: x.email, name: x.name ?? "" })), cc: a.cc?.map((x: any) => ({ email: x.email, name: x.name ?? "" })),
-    subject: a.subject, quoteOriginal: a.quote_original,
-  })));
+    annotations: RO,
+  }, wrap((a: { period: "daily" | "weekly"; accounts?: string[] }) => report(app.store, scope(a.accounts), views(), a.period)));
+
+  // ---------- notes ----------
+
+  server.registerTool("manage_notes", {
+    title: "Remember, list, correct or forget notes",
+    description: [
+      "OmniMail's own notes about a contact, a conversation or a topic; no email is touched.",
+      "action \"list\": notes, optionally filtered by subject_type, subject_id or text they contain.",
+      "action \"save\": a new note; needs subject_type, subject_id, text and kind. kind \"stated\" (written in a message) and \"inferred\" (your interpretation) must cite message refs in sources; kind \"user\" is what the user told you.",
+      "action \"update\": replace the text (and optionally kind) of note id, for example after the user corrects it.",
+      "action \"delete\": forget note id.",
+    ].join(" "),
+    inputSchema: {
+      action: z.enum(["list", "save", "update", "delete"]).describe("What to do"),
+      id: z.number().int().optional().describe("update, delete: the note id"),
+      subject_type: z.enum(["contact", "conversation", "topic"]).optional().describe("save: what the note is about; list: filter"),
+      subject_id: z.string().optional().describe("save, list: contact id (ct_...), conversation id (conv_...) or a short topic name"),
+      text: z.string().min(1).max(2000).optional().describe("save, update: the note text; list: only notes containing this"),
+      kind: z.enum(["stated", "inferred", "user"]).optional().describe("save (required), update (optional): where the note comes from"),
+      sources: z.array(z.string()).optional().describe("save: message refs the note is based on (required for stated and inferred)"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  }, wrap((a: any) => {
+    const need = (...keys: string[]) => {
+      const missing = keys.filter((k) => a[k] === undefined || a[k] === "");
+      if (missing.length) throw new Error(`action "${a.action}" needs ${missing.join(", ")}. Nothing was changed.`);
+    };
+    switch (a.action) {
+      case "list":
+        return { notes: listNotes(app.store, { subjectType: a.subject_type, subjectId: a.subject_id, text: a.text }) };
+      case "save":
+        need("subject_type", "subject_id", "text", "kind");
+        return saveNote(app.store, scope(), { subjectType: a.subject_type, subjectId: a.subject_id, text: a.text, kind: a.kind, sources: a.sources });
+      case "update":
+        need("id", "text");
+        return updateNote(app.store, a.id, a.text, a.kind);
+      case "delete":
+        need("id");
+        return deleteNote(app.store, a.id);
+    }
+    throw new Error(`Unknown action ${a.action}.`);
+  }));
+
+  // ---------- drafts and sending ----------
+
+  server.registerTool("save_draft", {
+    title: "Save or edit a draft (does not send)",
+    description: "Without draft_id: save a new draft in the right mailbox. For a reply, pass reply_to_ref: the draft goes to the account that received the message, threads with it and quotes it. With draft_id: edit that unsent draft's recipients, subject or body; fields you leave out stay as they are, the previous version is returned, and any confirmation code from an earlier prepare_send stops working, so the user always confirms the final text. Write the body yourself in the user's voice. Nothing is ever sent by this tool.",
+    inputSchema: {
+      draft_id: z.string().optional().describe("Edit this existing draft (from save_draft or list_drafts). Leave out to create a new draft."),
+      body: z.string().min(1).optional().describe("Plain-text body. Required for a new draft."),
+      reply_to_ref: z.string().optional().describe("New drafts only: the message ref being answered"),
+      reply_all: z.boolean().optional().describe("New replies only: also address everyone on the original (default false)"),
+      account: z.string().optional().describe("New drafts only: sending account (email or id). Required for a new message; for a reply it defaults to the receiving account."),
+      to: z.array(recipientArg).min(1).optional().describe("Recipients. Required for a new message that is not a reply."),
+      cc: z.array(recipientArg).optional().describe("Cc recipients"),
+      subject: z.string().optional().describe("Subject. For a reply it defaults to Re: the original subject."),
+      quote_original: z.boolean().optional().describe("New replies only: quote the original message below the body (default true)"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, wrap(async (a: any) => {
+    const to = a.to?.map((x: any) => ({ email: x.email, name: x.name ?? "" }));
+    const cc = a.cc?.map((x: any) => ({ email: x.email, name: x.name ?? "" }));
+    if (a.draft_id) {
+      const fixed = ["reply_to_ref", "reply_all", "account", "quote_original"].filter((k) => a[k] !== undefined);
+      if (fixed.length) throw new Error(`${fixed.join(", ")} cannot change on an existing draft. Nothing was changed.`);
+      return updateDraft(app, scope(), a.draft_id, { body: a.body, subject: a.subject, to, cc });
+    }
+    if (!a.body) throw new Error("A new draft needs a body. Nothing was saved.");
+    return createDraft(app, scope(), {
+      body: a.body, replyToRef: a.reply_to_ref, replyAll: a.reply_all, account: a.account,
+      to, cc, subject: a.subject, quoteOriginal: a.quote_original,
+    });
+  }));
+
+  server.registerTool("list_drafts", {
+    title: "List saved drafts",
+    description: "Drafts saved through OmniMail (save_draft), newest first, with recipients, subject, body, the message they reply to, and whether a send code is pending. Drafts written directly in a mail app are not listed.",
+    inputSchema: {
+      accounts: accountsArg,
+      status: z.enum(["draft", "sent", "all"]).optional().describe("draft = not sent yet (default), sent, or all"),
+      limit: z.number().int().min(1).max(200).optional().describe("Maximum drafts (default 50)"),
+    },
+    annotations: RO,
+  }, wrap((a: { accounts?: string[]; status?: "draft" | "sent" | "all"; limit?: number }) => listDrafts(app, scope(a.accounts), { status: a.status, limit: a.limit })));
+
+  server.registerTool("delete_draft", {
+    title: "Discard an unsent draft",
+    description: "Discard an unsent draft from the mailbox's Drafts. Requires confirm: true, only after the user said to discard it. Gmail discards drafts permanently, so the full content is returned in deletedContent and can be saved again with save_draft. Sent messages are never touched.",
+    inputSchema: {
+      draft_id: z.string().describe("The draft to discard (from save_draft or list_drafts)"),
+      confirm: z.literal(true).describe("Must be true: the user said to discard this draft."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, wrap(async (a: { draft_id: string; confirm: true }) => deleteDraft(app, scope(), a.draft_id, a.confirm)));
 
   server.registerTool("prepare_send", {
     title: "Prepare to send a draft",
-    description: "Step 1 of 2 for sending. Returns the full message and a confirmation code. Fails if sending is turned off for this OmniMail install. Show everything to the user and wait for their explicit go-ahead.",
-    inputSchema: { draft_id: z.string() },
+    description: "Step 1 of 2 for sending. Returns the full message and a 6-digit confirmation code for that exact text, valid 10 minutes. Fails if sending is turned off for this OmniMail install (it is off by default). Show everything to the user and wait for their explicit go-ahead before send_draft.",
+    inputSchema: { draft_id: z.string().describe("The draft to send (from save_draft or list_drafts)") },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, wrap((a: { draft_id: string }) => prepareSend(app, scope(), a.draft_id)));
 
   server.registerTool("send_draft", {
     title: "Send a draft (needs the user's go-ahead)",
-    description: "Step 2 of 2. Sends the draft. Requires confirm: true and the code from prepare_send. Only call after the user has seen the full message and recipients and said to send it.",
-    inputSchema: { draft_id: z.string(), confirm: z.literal(true), confirmation_code: z.string() },
+    description: "Step 2 of 2. Sends the draft. Requires confirm: true and the code from prepare_send. Only call after the user has seen the full message and recipients and said to send it. Editing the draft after prepare_send voids the code.",
+    inputSchema: {
+      draft_id: z.string().describe("The draft prepared with prepare_send"),
+      confirm: z.literal(true).describe("Must be true: the user said to send this exact message."),
+      confirmation_code: z.string().describe("The 6-digit code returned by prepare_send"),
+    },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   }, wrap(async (a: { draft_id: string; confirm: true; confirmation_code: string }) => sendDraft(app, scope(), a.draft_id, a.confirm, a.confirmation_code)));
 
-  // ---------- mailbox management ----------
+  // ---------- mailbox changes ----------
 
-  const refsArg = z.array(z.string()).min(1).max(MAX_BATCH).describe(`Message refs ("acc_x:id") from search_emails, triage_inbox or get_email. At most ${MAX_BATCH}.`);
-  const CHANGE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
+  const refsArg = z.array(z.string()).min(1).max(MAX_BATCH).describe(`Message refs ("acc_x:id") from search_emails, triage_inbox or read_email. At most ${MAX_BATCH}.`);
 
-  server.registerTool("archive_emails", {
-    title: "Archive messages",
-    description: "Take messages out of the inbox without deleting them. Gmail removes the Inbox label (the mail stays in All Mail and in OmniMail's search); IMAP mailboxes move it to the Archive folder. Reversible with restore_emails. Use when the user asks to archive or clear their inbox.",
-    inputSchema: { refs: refsArg },
-    annotations: CHANGE,
-  }, wrap(async (a: { refs: string[] }) => applyMailboxAction(app, scope(), a.refs, { kind: "archive" })));
+  server.registerTool("organize_emails", {
+    title: "Archive, restore, move, label or mark messages",
+    description: [
+      "Reversible mailbox changes, like a mail app's buttons. Every result says how to undo it.",
+      "action \"archive\": out of the inbox, not deleted (Gmail removes the Inbox label; IMAP moves to Archive).",
+      "\"restore\": back to the inbox, also from Trash (pass the restoreRef or newRef returned earlier).",
+      "\"move\": file into folder (IMAP folder or Gmail label), out of the inbox; on IMAP the message gets a newRef.",
+      "\"label\": Gmail only, add and/or remove labels; the messages stay where they are.",
+      "\"mark_read\" / \"mark_unread\": read status, shown the same in the user's mail apps.",
+      "A folder or label that does not exist is refused unless create_missing is true. Folder names come from check_accounts with include_folders. To delete, use trash_emails.",
+    ].join(" "),
+    inputSchema: {
+      refs: refsArg,
+      action: z.enum(["archive", "restore", "move", "label", "mark_read", "mark_unread"]).describe("The change to make"),
+      folder: z.string().min(1).optional().describe("move only: folder or label name"),
+      add: z.array(z.string().min(1)).max(10).optional().describe("label only: label names to add"),
+      remove: z.array(z.string().min(1)).max(10).optional().describe("label only: label names to remove"),
+      create_missing: z.boolean().optional().describe("move, label: create the folder or label if it does not exist yet (default false)"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, wrap(async (a: { refs: string[]; action: string; folder?: string; add?: string[]; remove?: string[]; create_missing?: boolean }) => {
+    if (a.folder !== undefined && a.action !== "move") throw new Error("folder is only used with action move. Nothing was changed.");
+    if ((a.add?.length || a.remove?.length) && a.action !== "label") throw new Error("add and remove are only used with action label. Nothing was changed.");
+    if (a.create_missing && a.action !== "move" && a.action !== "label") throw new Error("create_missing is only used with action move or label. Nothing was changed.");
+    let action: MailboxAction;
+    switch (a.action) {
+      case "archive": action = { kind: "archive" }; break;
+      case "restore": action = { kind: "restore" }; break;
+      case "mark_read": action = { kind: "read", read: true }; break;
+      case "mark_unread": action = { kind: "read", read: false }; break;
+      case "move":
+        if (!a.folder) throw new Error("action move needs folder. Nothing was changed.");
+        action = { kind: "move", folder: a.folder, createMissing: a.create_missing };
+        break;
+      case "label":
+        if (!a.add?.length && !a.remove?.length) throw new Error("action label needs add, remove or both. Nothing was changed.");
+        action = { kind: "label", add: a.add ?? [], remove: a.remove ?? [], createMissing: a.create_missing };
+        break;
+      default: throw new Error(`Unknown action ${a.action}. Nothing was changed.`);
+    }
+    return applyMailboxAction(app, scope(), a.refs, action);
+  }));
 
   server.registerTool("trash_emails", {
     title: "Move messages to Trash (recoverable)",
-    description: "Delete messages the recoverable way: move them to the provider's Trash. Nothing is deleted permanently (Gmail empties Trash after 30 days; there is no tool to empty it). Trashed mail leaves OmniMail's search. Show the user the subject, sender and account of each message and get their go-ahead first, then call with confirm: true. Each result has a restoreRef for restore_emails.",
+    description: "Delete messages the recoverable way: move them to the provider's Trash. Nothing is deleted permanently (Gmail empties Trash after 30 days; there is no tool to empty it). Trashed mail leaves OmniMail's search. Show the user the subject, sender and account of each message and get their go-ahead first, then call with confirm: true. Each result has a restoreRef; organize_emails with action restore brings it back.",
     inputSchema: { refs: refsArg, confirm: z.literal(true).describe("Must be true: the user has seen the list and said to delete these.") },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, wrap(async (a: { refs: string[]; confirm: true }) => {
     if (a.confirm !== true) throw new Error("confirm must be true. Nothing was deleted.");
     return applyMailboxAction(app, scope(), a.refs, { kind: "trash" });
   }));
-
-  server.registerTool("restore_emails", {
-    title: "Put messages back in the inbox",
-    description: "Undo archive, move or Trash: bring messages back to the inbox. Pass the refs from search results, or the restoreRef / newRef returned by trash_emails, archive_emails or move_emails. Restored mail is indexed again.",
-    inputSchema: { refs: refsArg },
-    annotations: CHANGE,
-  }, wrap(async (a: { refs: string[] }) => applyMailboxAction(app, scope(), a.refs, { kind: "restore" })));
-
-  server.registerTool("set_read_status", {
-    title: "Mark messages read or unread",
-    description: "Mark messages as read (read: true) or unread (read: false) in the mailbox itself, so the user's mail apps show the same state. Reversible.",
-    inputSchema: { refs: refsArg, read: z.boolean().describe("true = mark as read, false = mark as unread") },
-    annotations: CHANGE,
-  }, wrap(async (a: { refs: string[]; read: boolean }) => applyMailboxAction(app, scope(), a.refs, { kind: "read", read: a.read })));
-
-  server.registerTool("label_emails", {
-    title: "Add or remove Gmail labels",
-    description: "Gmail only: add and/or remove labels by name (see list_folders), for example add [\"Clients\"] or add [\"STARRED\"]. The messages stay where they are. A label that does not exist is refused unless create_missing is true. Trash, Spam, Sent and Draft cannot be set here. For IMAP mailboxes use move_emails. Reversible.",
-    inputSchema: {
-      refs: refsArg,
-      add: z.array(z.string().min(1)).max(10).optional().describe("Label names to add"),
-      remove: z.array(z.string().min(1)).max(10).optional().describe("Label names to remove"),
-      create_missing: z.boolean().optional().describe("Create labels in add that do not exist yet (default false)"),
-    },
-    annotations: CHANGE,
-  }, wrap(async (a: { refs: string[]; add?: string[]; remove?: string[]; create_missing?: boolean }) => {
-    if (!a.add?.length && !a.remove?.length) throw new Error("Give add, remove or both. Nothing was changed.");
-    return applyMailboxAction(app, scope(), a.refs, { kind: "label", add: a.add ?? [], remove: a.remove ?? [], createMissing: a.create_missing });
-  }));
-
-  server.registerTool("move_emails", {
-    title: "Move messages to a folder",
-    description: "File messages into an existing folder (IMAP) or label (Gmail), taking them out of the inbox, like a mail app's \"Move to\". Call list_folders for the exact names. On IMAP the message gets a new ref (newRef). Reversible with restore_emails.",
-    inputSchema: { refs: refsArg, folder: z.string().min(1).describe("Folder or label name from list_folders") },
-    annotations: CHANGE,
-  }, wrap(async (a: { refs: string[]; folder: string }) => applyMailboxAction(app, scope(), a.refs, { kind: "move", folder: a.folder })));
-
-  server.registerTool("list_folders", {
-    title: "List folders and labels",
-    description: "Folders (IMAP) or labels (Gmail) of each account, with their role (inbox, sent, drafts, trash, archive, junk) and whether they are system or user-made. Use it before move_emails or label_emails.",
-    inputSchema: { accounts: accountsArg },
-    annotations: { readOnlyHint: true, openWorldHint: true },
-  }, wrap(async (a: { accounts?: string[] }) => listFolders(app, scope(a.accounts))));
-
-  server.registerTool("list_drafts", {
-    title: "List saved drafts",
-    description: "Drafts saved through OmniMail (create_draft), newest first, with recipients, subject, body, the message they reply to, and whether a send code is pending. status: draft (default, not sent yet), sent, or all. Drafts written directly in a mail app are not listed.",
-    inputSchema: { accounts: accountsArg, status: z.enum(["draft", "sent", "all"]).optional(), limit: z.number().int().min(1).max(200).optional() },
-    annotations: RO,
-  }, wrap((a: { accounts?: string[]; status?: "draft" | "sent" | "all"; limit?: number }) => listDrafts(app, scope(a.accounts), { status: a.status, limit: a.limit })));
-
-  server.registerTool("update_draft", {
-    title: "Edit a saved draft (does not send)",
-    description: "Change an unsent draft's recipients, subject or body; fields you leave out stay as they are. The draft keeps its threading. Nothing is sent, and any confirmation code from an earlier prepare_send stops working, so the user always confirms the final text. The previous version is returned.",
-    inputSchema: {
-      draft_id: z.string(),
-      body: z.string().min(1).optional(),
-      subject: z.string().optional(),
-      to: z.array(z.object({ email: z.string().email(), name: z.string().optional() })).min(1).optional(),
-      cc: z.array(z.object({ email: z.string().email(), name: z.string().optional() })).optional(),
-    },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, wrap(async (a: any) => updateDraft(app, scope(), a.draft_id, {
-    body: a.body, subject: a.subject,
-    to: a.to?.map((x: any) => ({ email: x.email, name: x.name ?? "" })), cc: a.cc?.map((x: any) => ({ email: x.email, name: x.name ?? "" })),
-  })));
-
-  server.registerTool("delete_draft", {
-    title: "Discard an unsent draft",
-    description: "Discard an unsent draft from the mailbox's Drafts. Requires confirm: true, only after the user said to discard it. Gmail discards drafts permanently, so the full content is returned in deletedContent and can be saved again with create_draft. Sent messages are never touched.",
-    inputSchema: { draft_id: z.string(), confirm: z.literal(true).describe("Must be true: the user said to discard this draft.") },
-    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-  }, wrap(async (a: { draft_id: string; confirm: true }) => deleteDraft(app, scope(), a.draft_id, a.confirm)));
 
   return server;
 }

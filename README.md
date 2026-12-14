@@ -12,7 +12,7 @@ It cannot send email unless you switch sending on yourself, and even then each m
 
 Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
 
-**Status:** 0.2.0. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
+**Status:** 0.3.0. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
 
 ![An MCP client asks OmniMail what needs attention across three demo inboxes; triage_inbox returns six messages sorted by priority, from a critical client request to a low-priority phishing email](docs/images/demo-triage.png)
 
@@ -22,12 +22,12 @@ Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
 
 - **Multi-account email in one place:** any number of Gmail and IMAP accounts, each with isolated, encrypted credentials.
 - **Unified search across inboxes:** full-text search (SQLite FTS5, accent aware, English and French) with filters for account, sender, dates, category, priority and attachments. Every result cites its source message.
-- **Inbox triage and follow-up tracking:** 12 categories, 5 priority levels, "waiting on me", "waiting on them", commitments quoted word for word, and daily or weekly email reports.
+- **Inbox triage and follow-up tracking:** 12 categories, 5 priority levels, replies you owe and replies you are owed, commitments quoted word for word, leads with a next step, and daily or weekly email digests.
 - **Contact identity across addresses:** confirmed links only for the same address or your own decision; probable matches are shown with evidence and never merged on their own.
 - **Safe AI email drafts:** drafts are saved in the right mailbox and threaded with the original. Sending is off by default and gated three ways.
 - **Privacy first:** runs on your own computer, uses your own Google OAuth client, AES-256-GCM encrypted vault, no credentials ever returned to the AI.
 - **Mailbox management you can undo:** archive, move to Trash and restore, mark read or unread, Gmail labels, move between folders, and list, edit or delete OmniMail's drafts. Never a permanent delete.
-- **31 MCP tools**, a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
+- **17 focused MCP tools** (consolidated from 31 in 0.3.0, with no feature lost), a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
 
 ## Example prompts
 
@@ -43,25 +43,25 @@ Once OmniMail is connected, ask your assistant things like:
 
 ## See it in action
 
-These are real tool calls against the built-in demo, which runs three invented mailboxes (`dev@`, `bots@` and `perso@omni-demo.example`) with no real account. Each picture is the tool's actual JSON response, laid out for reading.
+These are real tool calls against the built-in demo, which runs three invented mailboxes (`dev@`, `bots@` and `perso@omni-demo.example`) with no real account. Each picture is the tool's actual JSON response, laid out for reading. The pictures were taken with 0.2.0, so two of them show the old tool names; the responses are the same in 0.3.0.
 
-**Who is waiting on my reply?** `waiting_on_me` lists the conversations you owe a reply in every account, with how long each has waited and the source message it is based on.
+**Who is waiting on my reply?** `track_followups` with `kind: "replies", owed_by: "me"` (pictured under its 0.2.0 name, `waiting_on_me`) lists the conversations you owe a reply in every account, with how long each has waited and the source message it is based on.
 
-![waiting_on_me returns six conversations across three demo accounts, each with an inferred priority, the days it has waited and its source message ref](docs/images/demo-waiting-on-me.png)
+![track_followups (named waiting_on_me in 0.2.0) returns six conversations across three demo accounts, each with an inferred priority, the days it has waited and its source message ref](docs/images/demo-waiting-on-me.png)
 
 **Search every inbox at once, and see who is who.** `search_emails` covers all accounts in one query. `lookup_contact` finds two addresses for the same name and shows them as a probable match with its evidence, without merging them.
 
 ![search_emails finds two messages about a quote in two different demo accounts; lookup_contact shows two Kofi Mensah addresses as a probable match, not merged](docs/images/demo-search.png)
 
-**Tidy the inbox safely.** `archive_emails` takes a newsletter out of the inbox and says how to undo it. `trash_emails` refuses to run without `confirm: true`, and when confirmed it moves the message to the provider's Trash with a ref to restore it.
+**Tidy the inbox safely.** `organize_emails` with `action: "archive"` (pictured under its 0.2.0 name, `archive_emails`) takes a newsletter out of the inbox and says how to undo it. `trash_emails` refuses to run without `confirm: true`, and when confirmed it moves the message to the provider's Trash with a ref to restore it.
 
-![archive_emails archives a newsletter; trash_emails is refused without confirm, then moves a phishing email to Trash with a restoreRef](docs/images/demo-mailbox-actions.png)
+![organize_emails (archive_emails in 0.2.0) archives a newsletter; trash_emails is refused without confirm, then moves a phishing email to Trash with a restoreRef](docs/images/demo-mailbox-actions.png)
 
 ## How it works
 
 OmniMail runs on your own computer. Your AI client talks to it over the Model Context Protocol, and OmniMail keeps a local, searchable copy of your mail next to an encrypted vault for your account credentials.
 
-![OmniMail architecture: MCP clients, the OmniMail MCP server with 31 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
+![OmniMail architecture: MCP clients, the OmniMail MCP server with 17 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
 
 A background sync pulls new mail from each account, removes duplicates, links conversations across accounts, classifies each message and indexes it for full-text search. Every answer points back to its source messages.
 
@@ -92,13 +92,56 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 | Drafts | Saved in the right mailbox, threaded with the original. OmniMail's own drafts can be listed, edited and deleted. |
 | Sending | Off by default. See [the send gate](#the-send-gate). There is no permanent delete and no forward tool. |
 
-## MCP tools (31)
+## MCP tools (17)
 
-- **Read and search:** `list_accounts`, `sync_accounts`, `search_emails`, `get_email`, `get_conversation`, `get_attachment`, `lookup_contact`, `decide_identity_link`, `list_folders`.
-- **What needs attention:** `triage_inbox` (one pass over the inbox, grouped by what to do), `waiting_on_me` (mail you owe a reply), `waiting_on_them` (replies you are owed), `find_commitments` (promises quoted word for word), `find_opportunities` (leads and next steps), `intelligence_report` (the daily or weekly summary).
-- **Memory:** `memory_save`, `memory_list`, `memory_update`, `memory_delete`.
-- **Mailbox changes:** `archive_emails`, `trash_emails`, `restore_emails`, `set_read_status`, `label_emails` (Gmail), `move_emails`.
-- **Drafts and sending:** `create_draft`, `list_drafts`, `update_draft`, `delete_draft`, `prepare_send`, `send_draft`.
+| Group | Tool | What it does |
+| --- | --- | --- |
+| Accounts | `check_accounts` | Connected accounts and sync status; optionally syncs now and lists folders or labels. |
+| Read | `search_emails` | Full-text and filtered search across every account. |
+| Read | `read_email` | One message, or its whole conversation across accounts. |
+| Read | `get_attachment` | Opens an attachment (text, images and PDFs inline). |
+| People | `lookup_contact` | Every address, account and recent conversation for a person. |
+| People | `resolve_contact_match` | Records your decision on a probable match. |
+| Attention | `triage_inbox` | What came in, message by message, by priority. |
+| Attention | `track_followups` | What is owed: `replies`, `promises` or `leads`, by you or to you. |
+| Attention | `summarize_inbox` | The daily or weekly digest. |
+| Notes | `manage_notes` | Save, list, correct or forget notes, each with its source. |
+| Drafts | `save_draft` | Saves a new draft, or edits one (voids any send code). |
+| Drafts | `list_drafts` | OmniMail's drafts and their status. |
+| Drafts | `delete_draft` | Discards an unsent draft. Needs `confirm: true`. |
+| Sending | `prepare_send` | Step 1 of the send gate: full message and a one-time code. |
+| Sending | `send_draft` | Step 2: sends with the code and `confirm: true`. |
+| Mailbox | `organize_emails` | Archive, restore, move, label, mark read or unread. Reversible. |
+| Mailbox | `trash_emails` | Moves to the provider's Trash (recoverable). Needs `confirm: true`. |
+
+Mailbox-changing and sending tools are separate from reading tools, and every destructive one is annotated as such, so your MCP client can ask before each call.
+
+### Upgrading from 0.2.0
+
+0.3.0 merges 31 tools into 17. Nothing was removed: every 0.2.0 call has a 0.3.0 equivalent. Your assistant reads the new tool list on its own; you only need this table if you wrote prompts or scripts that name tools.
+
+| 0.2.0 tool | 0.3.0 call |
+| --- | --- |
+| `list_accounts` | `check_accounts` |
+| `sync_accounts` | `check_accounts` with `sync: true` |
+| `list_folders` | `check_accounts` with `include_folders: true` |
+| `get_email` | `read_email` |
+| `get_conversation` | `read_email` with `thread: true` (or a `conv_...` id) |
+| `decide_identity_link` | `resolve_contact_match` (same arguments) |
+| `waiting_on_me` | `track_followups` with `kind: "replies", owed_by: "me"` (`min_hours` becomes `min_age_hours`) |
+| `waiting_on_them` | `track_followups` with `kind: "replies", owed_by: "them"` (`min_days` becomes `min_age_hours`, in hours) |
+| `find_commitments` | `track_followups` with `kind: "promises"` (`who: you / them / both` becomes `owed_by: me / them / both`) |
+| `find_opportunities` | `track_followups` with `kind: "leads"` (`only_unanswered: true` becomes `owed_by: "me"`) |
+| `intelligence_report` | `summarize_inbox` (`kind` becomes `period`) |
+| `memory_save`, `memory_list`, `memory_update`, `memory_delete` | `manage_notes` with `action: save / list / update / delete` |
+| `create_draft` | `save_draft` |
+| `update_draft` | `save_draft` with `draft_id` |
+| `archive_emails` | `organize_emails` with `action: "archive"` |
+| `restore_emails` | `organize_emails` with `action: "restore"` |
+| `set_read_status` | `organize_emails` with `action: "mark_read"` or `"mark_unread"` |
+| `label_emails` | `organize_emails` with `action: "label"` |
+| `move_emails` | `organize_emails` with `action: "move"` (now with `create_missing`) |
+| `search_emails`, `get_attachment`, `lookup_contact`, `triage_inbox`, `list_drafts`, `delete_draft`, `prepare_send`, `send_draft`, `trash_emails` | unchanged |
 
 ## Quick start with npm (npx)
 
@@ -264,16 +307,18 @@ Every draft and send is written to the audit log.
 
 OmniMail can change your mailboxes when you ask, and every change can be undone:
 
-| Tool | What it does | How to undo it |
+| Call | What it does | How to undo it |
 | --- | --- | --- |
-| `archive_emails` | Gmail: removes the Inbox label. IMAP: moves to the Archive folder. | `move_emails` back to INBOX |
-| `trash_emails` | Moves to the provider's Trash. Needs `confirm: true`. | `restore_emails` with the ref it returns |
-| `restore_emails` | Takes messages out of Trash, back to the Inbox. | `trash_emails` |
-| `set_read_status` | Marks read or unread. | the same tool, the other way |
-| `label_emails` | Gmail only: adds or removes labels, can create a missing one. | the same tool, the other way |
-| `move_emails` | Moves to a folder (IMAP) or label (Gmail, leaving the Inbox). | `move_emails` back |
-| `update_draft` | Edits a draft OmniMail made. Voids any send code. | `update_draft` again (the old text is returned) |
-| `delete_draft` | Deletes a draft OmniMail made. Needs `confirm: true`. | `create_draft` with the returned text |
+| `organize_emails` `archive` | Gmail: removes the Inbox label. IMAP: moves to the Archive folder. | `organize_emails` `restore` |
+| `trash_emails` | Moves to the provider's Trash. Needs `confirm: true`. | `organize_emails` `restore` with the ref it returns |
+| `organize_emails` `restore` | Takes messages out of Trash or a folder, back to the Inbox. | `organize_emails` `archive` or `move`, or `trash_emails` |
+| `organize_emails` `mark_read` / `mark_unread` | Marks read or unread. | the other action |
+| `organize_emails` `label` | Gmail only: adds or removes labels. | the same action with add and remove swapped |
+| `organize_emails` `move` | Moves to a folder (IMAP) or label (Gmail, leaving the Inbox). | `organize_emails` `restore` |
+| `save_draft` with `draft_id` | Edits a draft OmniMail made. Voids any send code. | `save_draft` again (the old text is returned) |
+| `delete_draft` | Deletes a draft OmniMail made. Needs `confirm: true`. | `save_draft` with the returned text |
+
+`move` and `label` refuse a folder or label that does not exist, unless you pass `create_missing: true`. A folder created that way stays in your mailbox; OmniMail never deletes folders.
 
 - Nothing is permanently deleted. Gmail Trash empties itself after 30 days; on IMAP that depends on your provider.
 - At most 100 messages per call, and every change is written to the audit log.

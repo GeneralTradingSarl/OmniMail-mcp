@@ -15,7 +15,7 @@ import { mailboxChangesAllowed } from "./mailbox.js";
  *   1. the "allow_send" setting, which only the local CLI can turn on;
  *   2. a confirmation code returned by prepare_send for that exact draft, valid 10 minutes;
  *   3. confirm: true on the send call.
- * Changing a draft (update_draft) voids any code already issued for it, so a
+ * Changing a draft (save_draft with a draft_id) voids any code already issued for it, so a
  * code always matches the exact text the user saw. There is no forward tool.
  */
 

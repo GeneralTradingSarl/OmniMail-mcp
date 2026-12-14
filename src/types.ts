@@ -74,7 +74,7 @@ export type MailboxAction =
   | { kind: "restore" }
   | { kind: "read"; read: boolean }
   | { kind: "label"; add: string[]; remove: string[]; createMissing?: boolean }
-  | { kind: "move"; folder: string };
+  | { kind: "move"; folder: string; createMissing?: boolean };
 
 export interface MailboxActionResult {
   /** Provider id after the action. Gmail ids never change; an IMAP move gives a new folder/uid. null when the new place could not be found. */
@@ -83,6 +83,8 @@ export interface MailboxActionResult {
   labels?: string[];
   /** Where the message is now, in plain words: "inbox", "archive", "trash" or a folder name. */
   location?: string;
+  /** Name of a folder or label that was created for this action (move or label with createMissing). */
+  createdFolder?: string;
 }
 
 export interface FolderInfo {

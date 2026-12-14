@@ -63,6 +63,7 @@ export class MockAdapter implements ProviderAdapter {
     const del = (l: string) => { m.labels = m.labels.filter((x) => x !== l); };
     const known = (l: string) => SYSTEM.includes(l) || this.userLabels.has(l);
     let moved = false;
+    let created: string | undefined;
     switch (action.kind) {
       case "archive": del("INBOX"); break;
       case "trash": add("TRASH"); del("INBOX"); moved = true; break;
@@ -73,18 +74,23 @@ export class MockAdapter implements ProviderAdapter {
           if (!known(l)) {
             if (!action.createMissing) throw new Error(`Label "${l}" does not exist. Set create_missing to true to create it.`);
             this.userLabels.add(l);
+            created = created ? `${created}, ${l}` : l;
           }
           add(l);
         }
         for (const l of action.remove) del(l);
         break;
       case "move":
-        if (!this.userLabels.has(action.folder)) throw new Error(`Folder "${action.folder}" does not exist.`);
+        if (!this.userLabels.has(action.folder)) {
+          if (!action.createMissing) throw new Error(`Folder "${action.folder}" does not exist. Set create_missing to true to create it.`);
+          this.userLabels.add(action.folder);
+          created = action.folder;
+        }
         add(action.folder); del("INBOX"); moved = true; break;
     }
     if (moved && this.moveChangesId) m.providerId = `${providerId.split("~")[0]}~${++this.moves}`;
     const location = m.labels.includes("TRASH") ? "trash" : m.labels.includes("INBOX") ? "inbox" : "archive";
-    return { providerId: m.providerId, labels: [...m.labels], location };
+    return { providerId: m.providerId, labels: [...m.labels], location, ...(created ? { createdFolder: created } : {}) };
   }
 
   async fetchMessage(providerId: string): Promise<NormalizedMessage | null> {

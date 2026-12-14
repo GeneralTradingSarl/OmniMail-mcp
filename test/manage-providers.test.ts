@@ -146,6 +146,8 @@ class FakeImap implements ImapClientLike {
     return this.uidplus ? { uidValidity: BigInt(to.validity), uidMap } : {};
   }
   async messageDelete(uids: number[]) { for (const u of uids) this.boxes[this.path()].msgs.delete(u); return true; }
+  created: string[] = [];
+  async mailboxCreate(path: string) { this.boxes[path] = { validity: 20 + this.created.length, msgs: new Map() }; this.created.push(path); return { path, created: true }; }
 }
 
 const imap = (server: FakeImap) => new ImapAdapter({
@@ -191,7 +193,7 @@ test("imap: read status sets the Seen flag; labels and a missing Trash are refus
   assert.equal(r.providerId, "INBOX|1|1");
   const u = await a.modify("INBOX|1|1", { kind: "read", read: false });
   assert.ok(!u.labels!.includes("\\Seen"));
-  await assert.rejects(a.modify("INBOX|1|1", { kind: "label", add: ["x"], remove: [] }), /Gmail feature.*move_emails/);
+  await assert.rejects(a.modify("INBOX|1|1", { kind: "label", add: ["x"], remove: [] }), /Gmail feature.*organize_emails/);
   await assert.rejects(a.modify("INBOX|9|1", { kind: "read", read: true }), /folder changed/);
   const noTrash = new FakeImap();
   noTrash.hasTrash = false;
@@ -215,4 +217,30 @@ test("imap: updating a draft replaces the old copy; deleting removes it; listFol
   assert.deepEqual(folders.find((f) => f.name === "INBOX"), { name: "INBOX", type: "system", role: "inbox" });
   assert.equal(folders.find((f) => f.name === "Trash")!.role, "trash");
   assert.equal(folders.find((f) => f.name === "Clients|2026")!.type, "user");
+});
+
+test("gmail: move and label can create a missing label on request, and say so", async () => {
+  const g = fakeGmail();
+  await assert.rejects(g.adapter.modify("m1", { kind: "move", folder: "Receipts" }), /no label "Receipts".*create_missing/);
+  assert.ok(!g.calls.some((c) => c.path === "labels" && c.method === "POST"));
+  const mv = await g.adapter.modify("m1", { kind: "move", folder: "Receipts", createMissing: true });
+  assert.equal(mv.createdFolder, "Receipts");
+  assert.deepEqual(g.calls.at(-1)!.body, { addLabelIds: ["Label_9"], removeLabelIds: ["INBOX"] });
+  const again = await g.adapter.modify("m1", { kind: "move", folder: "Receipts", createMissing: true });
+  assert.equal(again.createdFolder, undefined, "an existing label is not created twice");
+  assert.equal(g.calls.filter((c) => c.path === "labels" && c.method === "POST").length, 1);
+});
+
+test("imap: move creates a missing folder only with createMissing, and never without", async () => {
+  const s = new FakeImap();
+  const a = imap(s);
+  await assert.rejects(a.modify("INBOX|1|1", { kind: "move", folder: "Receipts" }), /no folder "Receipts".*create_missing/);
+  assert.deepEqual(s.created, []);
+  const mv = await a.modify("INBOX|1|1", { kind: "move", folder: "Receipts", createMissing: true });
+  assert.deepEqual(s.created, ["Receipts"]);
+  assert.equal(mv.createdFolder, "Receipts");
+  assert.equal(parseImapId(mv.providerId!).path, "Receipts");
+  assert.ok(!s.boxes.INBOX.msgs.has(1));
+  const back = await a.modify(mv.providerId!, { kind: "restore" });
+  assert.equal(back.location, "inbox");
 });

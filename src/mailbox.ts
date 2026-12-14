@@ -22,12 +22,12 @@ import { safeError } from "./sync.js";
 export const MAX_BATCH = 100;
 
 const UNDO: Record<MailboxAction["kind"], string> = {
-  archive: "restore_emails with these refs puts them back in the inbox.",
-  trash: "restore_emails with each restoreRef brings the message back to the inbox. Trash is emptied by the provider after a while (30 days on Gmail).",
-  restore: "archive_emails or trash_emails puts them back.",
-  read: "set_read_status with the opposite value undoes this.",
-  label: "label_emails with add and remove swapped undoes this.",
-  move: "restore_emails with each newRef puts the message back in the inbox.",
+  archive: "organize_emails with action restore and these refs puts them back in the inbox.",
+  trash: "organize_emails with action restore and each restoreRef brings the message back to the inbox. Trash is emptied by the provider after a while (30 days on Gmail).",
+  restore: "organize_emails with action archive or move, or trash_emails, puts them back.",
+  read: "organize_emails with the opposite action (mark_read or mark_unread) undoes this.",
+  label: "organize_emails with action label and add and remove swapped undoes this.",
+  move: "organize_emails with action restore and each newRef puts the message back in the inbox.",
 };
 
 export function mailboxChangesAllowed(app: App) {
@@ -95,6 +95,7 @@ export async function applyMailboxAction(app: App, accountIds: string[], refs: s
         subject: row?.subject, from: row ? (row.from_name ? `${row.from_name} <${row.from_email}>` : row.from_email) : undefined,
         location: res.location,
       };
+      if (res.createdFolder) item.createdFolder = res.createdFolder;
 
       if (action.kind === "trash") {
         // Trash is not indexed: OmniMail stops showing the message until it is restored.
@@ -126,7 +127,12 @@ export async function applyMailboxAction(app: App, accountIds: string[], refs: s
   }
 
   const changed = results.filter((r) => r.ok).length;
-  return { action: action.kind, changed, failed: results.length - changed, results, undo: changed ? UNDO[action.kind] : undefined };
+  const created = [...new Set(results.flatMap((r) => (r.createdFolder ? String(r.createdFolder).split(", ") : [])))];
+  return {
+    action: action.kind, changed, failed: results.length - changed, results,
+    createdFolders: created.length ? created : undefined,
+    undo: changed ? UNDO[action.kind] + (created.length ? " A folder or label created here stays; OmniMail does not delete folders." : "") : undefined,
+  };
 }
 
 export async function listFolders(app: App, accountIds: string[]) {
