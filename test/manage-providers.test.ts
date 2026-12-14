@@ -244,3 +244,26 @@ test("imap: move creates a missing folder only with createMissing, and never wit
   const back = await a.modify(mv.providerId!, { kind: "restore" });
   assert.equal(back.location, "inbox");
 });
+
+test("gmail: createFolder makes a label once and finds an existing one by name", async () => {
+  const g = fakeGmail();
+  assert.deepEqual(await g.adapter.createFolder("clients"), { name: "Clients", created: false });
+  assert.ok(!g.calls.some((c) => c.path === "labels" && c.method === "POST"));
+  assert.deepEqual(await g.adapter.createFolder("Receipts"), { name: "Receipts", created: true });
+  assert.deepEqual(g.calls.find((c) => c.path === "labels" && c.method === "POST")!.body, { name: "Receipts", labelListVisibility: "labelShow", messageListVisibility: "show" });
+  assert.deepEqual(await g.adapter.createFolder("Receipts"), { name: "Receipts", created: false });
+  assert.equal(g.calls.filter((c) => c.path === "labels" && c.method === "POST").length, 1);
+  assert.ok(!g.calls.some((c) => c.path.startsWith("messages/")), "no message touched");
+  await assert.rejects(g.adapter.createFolder("TRASH"), /cannot be set or removed/);
+});
+
+test("imap: createFolder creates a missing folder once and leaves existing ones alone", async () => {
+  const s = new FakeImap();
+  const a = imap(s);
+  assert.deepEqual(await a.createFolder("clients|2026"), { name: "Clients|2026", created: false });
+  assert.deepEqual(s.created, []);
+  assert.deepEqual(await a.createFolder("Receipts"), { name: "Receipts", created: true });
+  assert.deepEqual(await a.createFolder("Receipts"), { name: "Receipts", created: false });
+  assert.deepEqual(s.created, ["Receipts"]);
+  assert.equal(s.boxes.INBOX.msgs.size > 0, true, "inbox untouched");
+});

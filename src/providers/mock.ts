@@ -93,6 +93,14 @@ export class MockAdapter implements ProviderAdapter {
     return { providerId: m.providerId, labels: [...m.labels], location, ...(created ? { createdFolder: created } : {}) };
   }
 
+  async createFolder(name: string): Promise<{ name: string; created: boolean }> {
+    if (this.failNext) { const e = this.failNext; this.failNext = null; throw e; }
+    const existing = [...SYSTEM, ...this.userLabels].find((l) => l.toLowerCase() === name.toLowerCase());
+    if (existing) return { name: existing, created: false };
+    this.userLabels.add(name);
+    return { name, created: true };
+  }
+
   async fetchMessage(providerId: string): Promise<NormalizedMessage | null> {
     const m = this.peek(providerId);
     return m && !m.labels.includes("TRASH") ? { ...m, labels: [...m.labels] } : null;

@@ -11,7 +11,7 @@ import { awaitingMyReply, awaitingTheirReply, commitments, opportunities, report
 import { CATEGORIES, PRIORITIES } from "../intel/classify.js";
 import { deleteNote, listNotes, saveNote, updateNote } from "../memory.js";
 import { createDraft, deleteDraft, listDrafts, prepareSend, sendDraft, updateDraft } from "../drafts.js";
-import { applyMailboxAction, listFolders, MAX_BATCH } from "../mailbox.js";
+import { applyMailboxAction, createFolder, listFolders, MAX_BATCH, MAX_FOLDER_NAME } from "../mailbox.js";
 import type { MailboxAction } from "../types.js";
 import { syncAll } from "../sync.js";
 import { safeError } from "../sync.js";
@@ -412,7 +412,7 @@ export function buildServer(app: App): McpServer {
   const refsArg = z.array(z.string()).min(1).max(MAX_BATCH).describe(`Message refs ("acc_x:id") from search_emails, triage_inbox or read_email. At most ${MAX_BATCH}.`);
 
   server.registerTool("organize_emails", {
-    title: "Archive, restore, move, label or mark messages",
+    title: "Archive, restore, move, label or mark messages; create folders",
     description: [
       "Reversible mailbox changes, like a mail app's buttons. Every result says how to undo it.",
       "action \"archive\": out of the inbox, not deleted (Gmail removes the Inbox label; IMAP moves to Archive).",
@@ -420,19 +420,31 @@ export function buildServer(app: App): McpServer {
       "\"move\": file into folder (IMAP folder or Gmail label), out of the inbox; on IMAP the message gets a newRef.",
       "\"label\": Gmail only, add and/or remove labels; the messages stay where they are.",
       "\"mark_read\" / \"mark_unread\": read status, shown the same in the user's mail apps.",
-      "A folder or label that does not exist is refused unless create_missing is true. Folder names come from check_accounts with include_folders. To delete, use trash_emails.",
+      "\"create_folder\": make an empty folder (IMAP) or label (Gmail) named folder in the given accounts, without moving mail; takes no refs, and an existing one is reported, not made twice.",
+      "A folder or label that does not exist is refused by move and label unless create_missing is true. Folder names come from check_accounts with include_folders. To delete, use trash_emails. OmniMail never deletes folders.",
     ].join(" "),
     inputSchema: {
-      refs: refsArg,
-      action: z.enum(["archive", "restore", "move", "label", "mark_read", "mark_unread"]).describe("The change to make"),
-      folder: z.string().min(1).optional().describe("move only: folder or label name"),
+      refs: refsArg.optional().describe(`Message refs ("acc_x:id") from search_emails, triage_inbox or read_email. At most ${MAX_BATCH}. Needed by every action except create_folder.`),
+      action: z.enum(["archive", "restore", "move", "label", "mark_read", "mark_unread", "create_folder"]).describe("The change to make"),
+      folder: z.string().min(1).max(MAX_FOLDER_NAME).optional().describe("move: folder or label to file into. create_folder: name of the folder or label to create (use / for a subfolder on most IMAP servers)."),
       add: z.array(z.string().min(1)).max(10).optional().describe("label only: label names to add"),
       remove: z.array(z.string().min(1)).max(10).optional().describe("label only: label names to remove"),
       create_missing: z.boolean().optional().describe("move, label: create the folder or label if it does not exist yet (default false)"),
+      accounts: z.array(z.string()).optional().describe("create_folder only: the accounts (email or id) to create it in. May be left out when only one account is enabled."),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, wrap(async (a: { refs: string[]; action: string; folder?: string; add?: string[]; remove?: string[]; create_missing?: boolean }) => {
-    if (a.folder !== undefined && a.action !== "move") throw new Error("folder is only used with action move. Nothing was changed.");
+  }, wrap(async (a: { refs?: string[]; action: string; folder?: string; add?: string[]; remove?: string[]; create_missing?: boolean; accounts?: string[] }) => {
+    if (a.accounts !== undefined && a.action !== "create_folder") throw new Error("accounts is only used with action create_folder; message refs already name their account. Nothing was changed.");
+    if (a.action === "create_folder") {
+      if (a.refs?.length) throw new Error("create_folder takes no refs: it makes an empty folder. To file messages, call action move with create_missing: true. Nothing was changed.");
+      if (a.create_missing || a.add?.length || a.remove?.length) throw new Error("create_folder takes only folder and accounts. Nothing was changed.");
+      if (!a.folder) throw new Error("action create_folder needs folder. Nothing was changed.");
+      const enabled = scope();
+      if (!a.accounts?.length && enabled.length > 1) throw new Error("Several accounts are enabled: say which ones get the folder with accounts. Nothing was changed.");
+      return createFolder(app, a.accounts?.length ? scope(a.accounts) : enabled, a.folder);
+    }
+    if (!a.refs?.length) throw new Error(`action ${a.action} needs refs. Nothing was changed.`);
+    if (a.folder !== undefined && a.action !== "move") throw new Error("folder is only used with action move or create_folder. Nothing was changed.");
     if ((a.add?.length || a.remove?.length) && a.action !== "label") throw new Error("add and remove are only used with action label. Nothing was changed.");
     if (a.create_missing && a.action !== "move" && a.action !== "label") throw new Error("create_missing is only used with action move or label. Nothing was changed.");
     let action: MailboxAction;

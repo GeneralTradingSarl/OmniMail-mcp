@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `organize_emails` with `action: "create_folder"` creates an empty folder (IMAP) or label (Gmail) without moving any mail, so an assistant can set up a filing structure before it files messages. Pass `folder` and, when more than one account is enabled, `accounts`. An existing folder is matched without regard to letter case and reported instead of being made twice. The change is audit-logged and respects `omnimail config mailbox-changes off`. Before this, folders could only be created as a side effect of `move` or `label` with `create_missing: true`.
+
 ## 0.3.0 (2026-12-14)
 
 The tool surface goes from 31 tools to 17, with no feature removed. Fewer, clearer tools are easier for an AI assistant to choose between, and every argument now has a description.

@@ -237,6 +237,12 @@ export class GmailAdapter implements ProviderAdapter {
     }
   }
 
+  async createFolder(name: string): Promise<{ name: string; created: boolean }> {
+    const r = await this.labelRef(name, true);
+    const label = (await this.labels()).find((l) => l.id === r.id);
+    return { name: label?.name ?? name, created: r.created };
+  }
+
   async fetchMessage(id: string): Promise<NormalizedMessage | null> {
     try {
       const raw = await this.api(`messages/${encodeURIComponent(id)}?format=full`);

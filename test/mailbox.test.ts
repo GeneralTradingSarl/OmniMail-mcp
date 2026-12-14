@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeEnv } from "./helpers.js";
-import { applyMailboxAction, listFolders, MAX_BATCH } from "../src/mailbox.js";
+import { applyMailboxAction, createFolder, listFolders, MAX_BATCH } from "../src/mailbox.js";
 import { createDraft, deleteDraft, listDrafts, prepareSend, sendDraft, updateDraft } from "../src/drafts.js";
 import { saveNote, listNotes } from "../src/memory.js";
 import { searchMessages } from "../src/query.js";
@@ -153,4 +153,39 @@ test("upgrade: a database made by 0.1.0 gets the new draft column without losing
   assert.equal(s.get("SELECT subject FROM drafts WHERE id = 'dr_old'")!.subject, "s");
   s.close();
   new Store(path).close(); // running the migration twice is harmless
+});
+
+test("create_folder: makes an empty folder once, reports an existing one, and is audited", async () => {
+  const { app, mocks, ids: acc } = await makeEnv();
+  const dev = mocks.get(DEMO_ACCOUNTS.dev)!;
+  const before = dev.peek("d1")!.labels.slice();
+  const r = await createFolder(app, [acc.dev], "  Projects/2027  ");
+  assert.equal(r.created, 1);
+  assert.equal(r.results[0].folder, "Projects/2027");
+  assert.ok(dev.userLabels.has("Projects/2027"));
+  assert.deepEqual(dev.peek("d1")!.labels, before, "no message was moved");
+  assert.match(r.note!, /action move/);
+  const again = await createFolder(app, [acc.dev], "projects/2027");
+  assert.equal(again.created, 0);
+  assert.equal(again.existing, 1);
+  assert.equal(again.results[0].folder, "Projects/2027", "matched case-insensitively, existing name returned");
+  const audits = app.store.all("SELECT * FROM audit_log WHERE action = 'mailbox.create_folder'");
+  assert.equal(audits.length, 1, "only the real creation is logged");
+  const folders = await listFolders(app, [acc.dev]);
+  assert.ok(folders.accounts[0].folders.some((f: any) => f.name === "Projects/2027" && f.type === "user"));
+});
+
+test("create_folder: checks the name, keeps per-account errors apart, and obeys the mailbox-changes switch", async () => {
+  const { app, mocks, ids: acc } = await makeEnv();
+  await assert.rejects(createFolder(app, [acc.dev], "   "), /Give the folder/);
+  await assert.rejects(createFolder(app, [acc.dev], "x".repeat(201)), /at most 200/);
+  await assert.rejects(createFolder(app, [acc.dev], "bad\nname"), /control characters/);
+  mocks.get(DEMO_ACCOUNTS.bots)!.failNext = new Error("server said no");
+  const mixed = await createFolder(app, [acc.dev, acc.bots], "Invoices");
+  assert.equal(mixed.created, 1);
+  assert.equal(mixed.failed, 1);
+  assert.match(mixed.results[1].error, /server said no/);
+  app.store.setSetting("allow_mailbox_changes", "false");
+  await assert.rejects(createFolder(app, [acc.perso], "Later"), /turned off.*Nothing was changed/);
+  assert.ok(!mocks.get(DEMO_ACCOUNTS.perso)!.userLabels.has("Later"));
 });

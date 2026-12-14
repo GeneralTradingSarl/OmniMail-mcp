@@ -112,7 +112,7 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 | Drafts | `delete_draft` | Discards an unsent draft. Needs `confirm: true`. |
 | Sending | `prepare_send` | Step 1 of the send gate: full message and a one-time code. |
 | Sending | `send_draft` | Step 2: sends with the code and `confirm: true`. |
-| Mailbox | `organize_emails` | Archive, restore, move, label, mark read or unread. Reversible. |
+| Mailbox | `organize_emails` | Archive, restore, move, label, mark read or unread, create a folder. Reversible. |
 | Mailbox | `trash_emails` | Moves to the provider's Trash (recoverable). Needs `confirm: true`. |
 
 Mailbox-changing and sending tools are separate from reading tools, and every destructive one is annotated as such, so your MCP client can ask before each call.
@@ -316,10 +316,11 @@ OmniMail can change your mailboxes when you ask, and every change can be undone:
 | `organize_emails` `mark_read` / `mark_unread` | Marks read or unread. | the other action |
 | `organize_emails` `label` | Gmail only: adds or removes labels. | the same action with add and remove swapped |
 | `organize_emails` `move` | Moves to a folder (IMAP) or label (Gmail, leaving the Inbox). | `organize_emails` `restore` |
+| `organize_emails` `create_folder` | Creates an empty folder (IMAP) or label (Gmail) in the accounts you name. Moves no mail. | Remove the folder in your mail app (OmniMail never deletes folders) |
 | `save_draft` with `draft_id` | Edits a draft OmniMail made. Voids any send code. | `save_draft` again (the old text is returned) |
 | `delete_draft` | Deletes a draft OmniMail made. Needs `confirm: true`. | `save_draft` with the returned text |
 
-`move` and `label` refuse a folder or label that does not exist, unless you pass `create_missing: true`. A folder created that way stays in your mailbox; OmniMail never deletes folders.
+`move` and `label` refuse a folder or label that does not exist, unless you pass `create_missing: true`. To set up an empty folder before filing anything, use `create_folder`. A folder created either way stays in your mailbox; OmniMail never deletes folders.
 
 - Nothing is permanently deleted. Gmail Trash empties itself after 30 days; on IMAP that depends on your provider.
 - At most 100 messages per call, and every change is written to the audit log.
