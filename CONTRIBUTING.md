@@ -1,0 +1,48 @@
+# Contributing to OmniMail
+
+Thanks for helping. OmniMail reads people's mail and can change their mailboxes, so the bar is a little higher than usual: every change should keep the user in control.
+
+## Set up
+
+You need Node 22.13 or newer.
+
+```bash
+npm ci
+npm test            # builds, then runs the whole suite (no network, no real accounts)
+npm run build && node --disable-warning=ExperimentalWarning dist/src/cli.js serve --demo
+```
+
+`serve --demo` starts the MCP server with three invented mailboxes, so you can connect Claude Desktop or the MCP Inspector and try every tool without touching a real account.
+
+## Where things live
+
+| Path | What it does |
+| --- | --- |
+| `src/mcp/server.ts` | The 17 MCP tools: names, descriptions, argument schemas and annotations. |
+| `src/providers/` | Gmail (REST API) and IMAP adapters, plus the in-memory mock used by tests and the demo. |
+| `src/mailbox.ts`, `src/drafts.ts` | Mailbox changes and the gated send path. |
+| `src/intel/` | Rule-based triage, follow-up tracking and identity matching. |
+| `src/store/db.ts` | The local SQLite index (`node:sqlite`) and the audit log. |
+| `test/` | `node:test` suites. Providers are tested against fakes, never live servers. |
+
+## Rules that keep OmniMail safe
+
+These are covered by tests, and a pull request that changes one needs to say how the user stays in control:
+
+- No tool deletes mail permanently, empties Trash, deletes folders or forwards mail.
+- Accounts are added and removed only with the command line, so credentials never pass through a tool. No tool returns a credential, and errors are scrubbed.
+- Sending needs the local `allow-send` setting, `prepare_send`, a one-time code and `confirm: true`.
+- Every mailbox change is reversible, audit-logged, limited to 100 messages per call, and its result says how to undo it.
+- Inferred values (category, priority, probable identity) are labelled as inferred.
+
+## Pull requests
+
+- Keep each pull request to one change, and say what changes for the user (before and after).
+- Add or update tests. Use invented addresses on `.example` domains only: never real email content, addresses or tokens, in tests or in issues.
+- Every new tool argument needs a description; the test suite checks this.
+- Update the README when behavior changes, and add a line under **Unreleased** in `CHANGELOG.md`.
+- CI runs `npm test` on Ubuntu, Windows and macOS, and checks what `npm publish` would ship.
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in an issue.

@@ -354,7 +354,7 @@ OmniMail can change your mailboxes when you ask, and every change can be undone:
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `npm test` before opening a pull request, and never put real email content, addresses or tokens in tests or issues: the test suite uses invented mailboxes only. Security issues: see [SECURITY.md](SECURITY.md).
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the project layout and the safety rules every change keeps. Please run `npm test` before opening a pull request, and never put real email content, addresses or tokens in tests or issues: the test suite uses invented mailboxes only. Security issues: see [SECURITY.md](SECURITY.md).
 
 ## Author
 
