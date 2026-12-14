@@ -2,7 +2,7 @@
   "name": "omnimail-mcp",
   "version": "0.2.0",
   "mcpName": "io.github.GeneralTradingSarl/omnimail-mcp",
-  "description": "Open source MCP server that gives Claude and AI agents one secure inbox across all your email accounts: unified search over Gmail, Google Workspace, Yahoo, iCloud and IMAP, inbox triage, follow-up tracking, client opportunities and safe reply drafts. Local-first, encrypted, TypeScript.",
+  "description": "Email MCP server for Claude and AI agents: one local, encrypted inbox across Gmail, Google Workspace, Yahoo, iCloud and IMAP. Unified search, inbox triage, follow-up tracking, client opportunities, safe reply drafts and undoable mailbox changes. TypeScript.",
   "keywords": [
     "mcp",
     "mcp-server",
@@ -22,7 +22,14 @@
     "email-automation",
     "ai-assistant",
     "productivity",
-    "claude-code"
+    "claude-code",
+    "email-mcp",
+    "gmail-mcp",
+    "mcp-email",
+    "ai-agents",
+    "llm",
+    "multi-account",
+    "mcp-tools"
   ],
   "license": "MIT",
   "repository": {

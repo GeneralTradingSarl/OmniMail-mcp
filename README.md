@@ -1,6 +1,7 @@
-# OmniMail: multi-account email MCP server for Claude and AI agents
+# OmniMail: multi-account email MCP server for Claude (Gmail, IMAP, inbox triage)
 
 [![CI](https://github.com/GeneralTradingSarl/omnimail-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/GeneralTradingSarl/omnimail-mcp/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/omnimail-mcp?color=cb3837&logo=npm)](https://www.npmjs.com/package/omnimail-mcp)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Node 22.13+](https://img.shields.io/badge/node-%3E%3D22.13-339933)
 ![MCP](https://img.shields.io/badge/Model%20Context%20Protocol-server-6E56CF)
@@ -9,9 +10,13 @@
 
 It cannot send email unless you switch sending on yourself, and even then each message needs a one-time code and an explicit confirm. It can tidy your mailboxes when you ask (archive, move, label, mark read, move to Trash), but every change can be undone: nothing is ever permanently deleted, and there is no forward tool.
 
-**Status:** MVP. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
+**Status:** 0.2.0. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
 
-## Highlights
+![An MCP client asks OmniMail what needs attention across three demo inboxes; triage_inbox returns six messages sorted by priority, from a critical client request to a low-priority phishing email](docs/images/demo-triage.png)
+
+<sub>Real output of `triage_inbox` on the built-in demo mailboxes (`npx -y omnimail-mcp serve --demo`). All names and addresses are invented. More in [See it in action](#see-it-in-action).</sub>
+
+## Features
 
 - **Multi-account email in one place:** any number of Gmail and IMAP accounts, each with isolated, encrypted credentials.
 - **Unified search across inboxes:** full-text search (SQLite FTS5, accent aware, English and French) with filters for account, sender, dates, category, priority and attachments. Every result cites its source message.
@@ -33,6 +38,22 @@ Once OmniMail is connected, ask your assistant things like:
 - "Draft a reply to Marc from the account he wrote to."
 - "Give me my weekly email report."
 - "Archive the newsletters I read this week, and mark the rest as read."
+
+## See it in action
+
+These are real tool calls against the built-in demo, which runs three invented mailboxes (`dev@`, `bots@` and `perso@omni-demo.example`) with no real account. Each picture is the tool's actual JSON response, laid out for reading.
+
+**Who is waiting on my reply?** `waiting_on_me` lists the conversations you owe a reply in every account, with how long each has waited and the source message it is based on.
+
+![waiting_on_me returns six conversations across three demo accounts, each with an inferred priority, the days it has waited and its source message ref](docs/images/demo-waiting-on-me.png)
+
+**Search every inbox at once, and see who is who.** `search_emails` covers all accounts in one query. `lookup_contact` finds two addresses for the same name and shows them as a probable match with its evidence, without merging them.
+
+![search_emails finds two messages about a quote in two different demo accounts; lookup_contact shows two Kofi Mensah addresses as a probable match, not merged](docs/images/demo-search.png)
+
+**Tidy the inbox safely.** `archive_emails` takes a newsletter out of the inbox and says how to undo it. `trash_emails` refuses to run without `confirm: true`, and when confirmed it moves the message to the provider's Trash with a ref to restore it.
+
+![archive_emails archives a newsletter; trash_emails is refused without confirm, then moves a phishing email to Trash with a restoreRef](docs/images/demo-mailbox-actions.png)
 
 ## How it works
 
@@ -77,7 +98,7 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 - **Mailbox changes:** `archive_emails`, `trash_emails`, `restore_emails`, `set_read_status`, `label_emails` (Gmail), `move_emails`.
 - **Drafts and sending:** `create_draft`, `list_drafts`, `update_draft`, `delete_draft`, `prepare_send`, `send_draft`.
 
-## Quick start with npm
+## Quick start with npm (npx)
 
 ```bash
 npx -y omnimail-mcp key              # prints a random 64-character master key
@@ -192,7 +213,7 @@ node dist/src/cli.js sync
 
 `remove` deletes the credentials, every message, index entry, attachment record, draft and sync cursor for that account, contacts only seen there, and memory notes whose sources were all in it.
 
-## Connect it to Claude
+## Connect it to Claude Desktop, Claude Code and other MCP clients
 
 ### Claude Desktop
 
