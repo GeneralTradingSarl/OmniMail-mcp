@@ -99,6 +99,12 @@ claude mcp add omnimail --env OMNIMAIL_MASTER_KEY=<your key> -- npx -y omnimail-
 
 Connect your real accounts with the same commands as below, run through npx (for example `npx -y omnimail-mcp account add-imap --email you@yahoo.com`). To work on the code, set it up from source instead.
 
+## Try it on Glama
+
+OmniMail is listed on [Glama](https://glama.ai/mcp/servers/GeneralTradingSarl/OmniMail-mcp). There you can browse its tools, check its quality score and test it online in the MCP Inspector before installing it.
+
+[![GeneralTradingSarl/OmniMail-mcp MCP server](https://glama.ai/mcp/servers/GeneralTradingSarl/OmniMail-mcp/badges/card.svg)](https://glama.ai/mcp/servers/GeneralTradingSarl/OmniMail-mcp)
+
 ## Setup
 
 ```bash
