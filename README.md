@@ -10,6 +10,8 @@
 
 It cannot send email unless you switch sending on yourself, and even then each message needs a one-time code and an explicit confirm. It can tidy your mailboxes when you ask (archive, move, label, mark read, move to Trash), but every change can be undone: nothing is ever permanently deleted, and there is no forward tool.
 
+Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
+
 **Status:** 0.2.0. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
 
 ![An MCP client asks OmniMail what needs attention across three demo inboxes; triage_inbox returns six messages sorted by priority, from a critical client request to a low-priority phishing email](docs/images/demo-triage.png)
@@ -306,6 +308,14 @@ OmniMail can change your mailboxes when you ask, and every change can be undone:
 ## Contributing
 
 Issues and pull requests are welcome. Please run `npm test` before opening a pull request, and never put real email content, addresses or tokens in tests or issues: the test suite uses invented mailboxes only. Security issues: see [SECURITY.md](SECURITY.md).
+
+## Author
+
+OmniMail is built and maintained by **Ismaël Ladjohounlou**, a full-stack engineer working on AI agents, MCP servers and automation.
+
+- GitHub: [@GeneralTradingSarl](https://github.com/GeneralTradingSarl)
+- LinkedIn: [Ismaël Ladjohounlou](https://www.linkedin.com/in/isma%C3%ABl-ladjohounlou-aa4457232)
+- Portfolio: [ismael-portfolio-liard.vercel.app](https://ismael-portfolio-liard.vercel.app/en)
 
 ## License
 
