@@ -8,12 +8,39 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
+      # One OS failing should not cancel the others: each result is useful on its own.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22]
+        include:
+          # The next LTS line, on one OS, to catch node:sqlite and API changes early.
+          - os: ubuntu-latest
+            node: 24
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  package:
+    name: npm package contents
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,4 +48,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run build
+      - name: Check what npm would publish
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e '
+            const files = JSON.parse(require("fs").readFileSync("pack.json", "utf8"))[0].files.map((f) => f.path);
+            const must = ["dist/src/cli.js", "dist/src/mcp/server.js", "README.md", "LICENSE", "SECURITY.md", "package.json"];
+            const missing = must.filter((f) => !files.includes(f));
+            const leaked = files.filter((f) => /^(dist\/test|test|src)\/|\.env|\.sqlite|\.db$/.test(f));
+            if (missing.length || leaked.length) {
+              console.error("missing:", missing, "should not ship:", leaked);
+              process.exit(1);
+            }
+            console.log(`${files.length} files would be published, entry point and docs included.`);
+          '
