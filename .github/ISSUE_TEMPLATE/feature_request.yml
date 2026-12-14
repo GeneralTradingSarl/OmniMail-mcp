@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a new capability or a better way to do something.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task you or your assistant could not do with the current tools.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: A new action, argument or setting, and how you would call it.
+  - type: markdown
+    attributes:
+      value: |
+        OmniMail keeps a few boundaries on purpose: no permanent delete, no forwarding, no folder deletion, and accounts are added only from the command line so credentials never pass through a tool. Requests that change these are welcome, but please say how the user stays in control.

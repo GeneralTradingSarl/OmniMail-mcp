@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in OmniMail does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never paste real email content, addresses, tokens or passwords here.** Replace them with invented ones (the test suite uses `*.example` mailboxes).
+        Security problems go to the private channel in [SECURITY.md](https://github.com/GeneralTradingSarl/OmniMail-mcp/blob/main/SECURITY.md), not to an issue.
+  - type: input
+    id: version
+    attributes:
+      label: OmniMail version
+      description: "`omnimail --version`, or the version your MCP client shows for the server."
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Mail provider
+      options: [Gmail / Google Workspace, Yahoo, iCloud, Zoho, Other IMAP, Demo mailboxes]
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client and OS
+      placeholder: "Claude Desktop 1.x on Windows 11, Node 22.13"
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Tool and arguments
+      description: The tool that misbehaved and the arguments it was called with (invented values only).
+      placeholder: 'organize_emails {"action": "move", "folder": "Clients"}'
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Include the error text OmniMail returned. Error messages never contain credentials.
+    validations:
+      required: true
