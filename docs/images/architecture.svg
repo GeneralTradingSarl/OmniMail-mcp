@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 1130" width="840" height="1130" role="img" aria-labelledby="t d">
+<title id="t">OmniMail architecture</title><desc id="d">MCP clients talk to the OmniMail MCP server over stdio or local HTTP. Its 21 tools sit on a core engine for search, intelligence, identity and the send gate, backed by a local SQLite index and an encrypted credential vault. A sync engine pulls mail through Gmail and IMAP adapters. Account setup and sending permission are command line only.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker></defs>
+<rect x="0" y="0" width="840" height="1130" rx="22" fill="#FFFFFF"/>
+<rect x="0.75" y="0.75" width="838.5" height="1128.5" rx="22" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="420.0" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#0F172A" text-anchor="middle">OmniMail architecture</text>
+<text x="420.0" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#64748B" text-anchor="middle">Everything below the clients runs on your own machine</text>
+<rect x="20" y="96" width="800" height="118" rx="18" fill="#F1EDFD" fill-opacity="0.45" stroke="#6D4AE0" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="40" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#6D4AE0" text-anchor="start">MCP CLIENTS</text>
+<rect x="44" y="134" width="236" height="62" rx="14" fill="#F1EDFD" stroke="#6D4AE0" stroke-width="1.6"/>
+<text x="162.0" y="171.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#6D4AE0" text-anchor="middle">Claude Desktop</text>
+<rect x="302" y="134" width="236" height="62" rx="14" fill="#F1EDFD" stroke="#6D4AE0" stroke-width="1.6"/>
+<text x="420.0" y="171.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#6D4AE0" text-anchor="middle">Claude Code</text>
+<rect x="560" y="134" width="236" height="62" rx="14" fill="#F1EDFD" stroke="#6D4AE0" stroke-width="1.6"/>
+<text x="678.0" y="171.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#6D4AE0" text-anchor="middle">Any MCP client</text>
+<line x1="420.0" y1="214" x2="420.0" y2="252" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<text x="432.0" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">stdio, or HTTP on 127.0.0.1 with a bearer token</text>
+<rect x="20" y="256" width="800" height="236" rx="18" fill="#E9F0FE" fill-opacity="0.45" stroke="#1D5FD8" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="40" y="282" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D5FD8" text-anchor="start">OMNIMAIL MCP SERVER, 21 TOOLS</text>
+<rect x="44" y="296" width="366" height="82" rx="14" fill="#E9F0FE" stroke="#1D5FD8" stroke-width="1.6"/>
+<text x="227.0" y="324.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#1D5FD8" text-anchor="middle">Search and read</text>
+<text x="227.0" y="345.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">search_emails, get_email</text>
+<text x="227.0" y="365.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">get_conversation, get_attachment</text>
+<rect x="430" y="296" width="366" height="82" rx="14" fill="#E9F0FE" stroke="#1D5FD8" stroke-width="1.6"/>
+<text x="613.0" y="324.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#1D5FD8" text-anchor="middle">Intelligence</text>
+<text x="613.0" y="345.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">waiting_on_me, waiting_on_them</text>
+<text x="613.0" y="365.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">find_opportunities, triage_inbox</text>
+<rect x="44" y="392" width="366" height="82" rx="14" fill="#E9F0FE" stroke="#1D5FD8" stroke-width="1.6"/>
+<text x="227.0" y="420.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#1D5FD8" text-anchor="middle">Memory</text>
+<text x="227.0" y="441.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">memory_save, memory_list</text>
+<text x="227.0" y="461.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">memory_update, memory_delete</text>
+<rect x="430" y="392" width="366" height="82" rx="14" fill="#FDECEB" stroke="#B42318" stroke-width="1.6"/>
+<text x="613.0" y="420.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#B42318" text-anchor="middle">Drafts and sending</text>
+<text x="613.0" y="441.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">create_draft</text>
+<text x="613.0" y="461.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">prepare_send, send_draft</text>
+<line x1="420.0" y1="492" x2="420.0" y2="528" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<rect x="20" y="532" width="800" height="170" rx="18" fill="#E5F4F1" fill-opacity="0.45" stroke="#0F766E" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="40" y="558" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F766E" text-anchor="start">CORE ENGINE</text>
+<rect x="44" y="570" width="176" height="112" rx="14" fill="#E5F4F1" stroke="#0F766E" stroke-width="1.6"/>
+<text x="132.0" y="612.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#0F766E" text-anchor="middle">Query</text>
+<text x="132.0" y="634.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Full-text search</text>
+<text x="132.0" y="655.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Cross-account threads</text>
+<rect x="238" y="570" width="176" height="112" rx="14" fill="#E5F4F1" stroke="#0F766E" stroke-width="1.6"/>
+<text x="326.0" y="612.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#0F766E" text-anchor="middle">Classify</text>
+<text x="326.0" y="634.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">12 categories</text>
+<text x="326.0" y="655.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">5 priorities, EN and FR</text>
+<rect x="432" y="570" width="176" height="112" rx="14" fill="#E5F4F1" stroke="#0F766E" stroke-width="1.6"/>
+<text x="520.0" y="612.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#0F766E" text-anchor="middle">Identity</text>
+<text x="520.0" y="634.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Confirmed links</text>
+<text x="520.0" y="655.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Probable, with evidence</text>
+<rect x="626" y="570" width="176" height="112" rx="14" fill="#FDECEB" stroke="#B42318" stroke-width="1.6"/>
+<text x="714.0" y="612.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#B42318" text-anchor="middle">Send gate</text>
+<text x="714.0" y="634.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Off by default</text>
+<text x="714.0" y="655.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Code plus confirm</text>
+<line x1="420.0" y1="702" x2="420.0" y2="738" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<rect x="20" y="742" width="800" height="140" rx="18" fill="#FDF2E2" fill-opacity="0.45" stroke="#B45309" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="40" y="768" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#B45309" text-anchor="start">LOCAL STORAGE</text>
+<rect x="44" y="780" width="470" height="82" rx="14" fill="#FDF2E2" stroke="#B45309" stroke-width="1.6"/>
+<text x="279.0" y="817.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#B45309" text-anchor="middle">SQLite index (FTS5)</text>
+<text x="279.0" y="839.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">messages, contacts, memory, drafts, audit log</text>
+<rect x="534" y="780" width="262" height="82" rx="14" fill="#FDF2E2" stroke="#B45309" stroke-width="1.6"/>
+<text x="665.0" y="817.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#B45309" text-anchor="middle">Encrypted vault</text>
+<text x="665.0" y="839.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">AES-256-GCM, a key per account</text>
+<line x1="420.0" y1="882" x2="420.0" y2="918" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<rect x="20" y="922" width="800" height="132" rx="18" fill="#EEF2F6" fill-opacity="0.45" stroke="#475569" stroke-opacity="0.35" stroke-width="1.2"/>
+<text x="40" y="948" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#475569" text-anchor="start">SYNC ENGINE AND PROVIDER ADAPTERS</text>
+<rect x="44" y="960" width="236" height="74" rx="14" fill="#EEF2F6" stroke="#475569" stroke-width="1.6"/>
+<text x="162.0" y="993.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#475569" text-anchor="middle">Gmail adapter</text>
+<text x="162.0" y="1015.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">REST, OAuth with PKCE</text>
+<rect x="302" y="960" width="236" height="74" rx="14" fill="#EEF2F6" stroke="#475569" stroke-width="1.6"/>
+<text x="420.0" y="993.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#475569" text-anchor="middle">IMAP and SMTP adapter</text>
+<text x="420.0" y="1015.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Yahoo, iCloud, Zoho, any host</text>
+<rect x="560" y="960" width="236" height="74" rx="14" fill="#EEF2F6" stroke="#475569" stroke-width="1.6" stroke-dasharray="7 6"/>
+<text x="678.0" y="993.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#475569" text-anchor="middle">Outlook adapter</text>
+<text x="678.0" y="1015.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Microsoft Graph, planned</text>
+<text x="420.0" y="1080" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="middle">Gmail scopes are read and compose only. There is no delete, move or forward tool.</text>
+<text x="420.0" y="1104" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="middle">Accounts, the master key and permission to send are managed from the command line, never by the AI.</text>
+</svg>

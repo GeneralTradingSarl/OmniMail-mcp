@@ -32,6 +32,20 @@ Once OmniMail is connected, ask your assistant things like:
 - "Draft a reply to Marc from the account he wrote to."
 - "Give me my weekly email report."
 
+## How it works
+
+OmniMail runs on your own computer. Your AI client talks to it over the Model Context Protocol, and OmniMail keeps a local, searchable copy of your mail next to an encrypted vault for your account credentials.
+
+![OmniMail architecture: MCP clients, the OmniMail MCP server with 21 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
+
+A background sync pulls new mail from each account, removes duplicates, links conversations across accounts, classifies each message and indexes it for full-text search. Every answer points back to its source messages.
+
+![How mail flows through OmniMail: fetch, parse, deduplicate, link conversations, classify, index and answer](docs/images/sync-flow.svg)
+
+The AI can always write drafts, but it can never send on its own. Sending needs your local switch, a one-time code and an explicit confirm.
+
+![The send gate: you switch sending on, the AI calls prepare_send for a one-time code, then send_draft with the code and confirm](docs/images/send-gate.svg)
+
 ## Why this stack
 
 - **TypeScript on Node 22.13+**: the official MCP SDK is TypeScript first, and Node has mature IMAP, MIME and SMTP libraries (imapflow, mailparser, nodemailer).
@@ -50,7 +64,7 @@ Once OmniMail is connected, ask your assistant things like:
 | Intelligence | 12 categories and 5 priority levels from transparent rules (English and French), each with its reasons, always labelled as inferred. Waiting on me, waiting on them, commitments (verbatim quotes), opportunities with next step, daily and weekly reports. |
 | Memory | Notes on a contact, conversation or topic. "stated" and "inferred" notes must cite messages; you can list, correct and delete them. |
 | Drafts | Saved in the right mailbox, threaded with the original. |
-| Sending | Off by default. See "The send gate". There is no delete, move, archive or forward tool. |
+| Sending | Off by default. See [the send gate](#the-send-gate). There is no delete, move, archive or forward tool. |
 
 ## MCP tools (21)
 

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 600" width="840" height="600" role="img" aria-labelledby="t d">
+<title id="t">OmniMail send gate</title><desc id="d">Sending needs three things: you turn sending on from the command line, the AI calls prepare_send to show the full message and get a one-time code, and only after you say send does it call send_draft with the code and confirm true. Otherwise it fails closed.</desc>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker></defs>
+<rect x="0" y="0" width="840" height="600" rx="22" fill="#FFFFFF"/>
+<rect x="0.75" y="0.75" width="838.5" height="598.5" rx="22" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="420.0" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#0F172A" text-anchor="middle">The send gate</text>
+<text x="420.0" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#64748B" text-anchor="middle">Drafts are always allowed. Sending needs all three steps, or it fails closed.</text>
+<rect x="44" y="104" width="752" height="112" rx="14" fill="#FDECEB" stroke="#B42318" stroke-width="1.6"/>
+<circle cx="88" cy="160" r="22" fill="#B42318"/>
+<text x="88" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<text x="132" y="140" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="650" fill="#B42318" text-anchor="start">You switch sending on</text>
+<text x="132" y="168" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#0F172A" text-anchor="start">omnimail config allow-send on</text>
+<text x="132" y="196" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">Command line only. The AI cannot change this.</text>
+<line x1="420.0" y1="216" x2="420.0" y2="242" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<rect x="44" y="244" width="752" height="112" rx="14" fill="#FDECEB" stroke="#B42318" stroke-width="1.6"/>
+<circle cx="88" cy="300" r="22" fill="#B42318"/>
+<text x="88" y="307" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<text x="132" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="650" fill="#B42318" text-anchor="start">The AI calls prepare_send</text>
+<text x="132" y="308" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#0F172A" text-anchor="start">full message + every recipient + 6-digit code</text>
+<text x="132" y="336" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">The code is valid for 10 minutes.</text>
+<line x1="420.0" y1="356" x2="420.0" y2="382" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<rect x="44" y="384" width="752" height="112" rx="14" fill="#FDECEB" stroke="#B42318" stroke-width="1.6"/>
+<circle cx="88" cy="440" r="22" fill="#B42318"/>
+<text x="88" y="447" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<text x="132" y="420" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="650" fill="#B42318" text-anchor="start">You say send, the AI calls send_draft</text>
+<text x="132" y="448" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14.5" font-weight="500" fill="#0F172A" text-anchor="start">code + confirm: true</text>
+<text x="132" y="476" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#475569" text-anchor="start">Wrong or expired code: nothing is sent.</text>
+<line x1="420.0" y1="496" x2="420.0" y2="514" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
+<rect x="220" y="518" width="400" height="56" rx="14" fill="#ECFDF3" stroke="#15803D" stroke-width="1.6"/>
+<text x="420.0" y="553" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#15803D" text-anchor="middle">Sent, and written to the audit log</text>
+</svg>
