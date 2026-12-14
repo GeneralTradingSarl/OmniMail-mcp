@@ -18,6 +18,7 @@ import { MockAdapter } from "./providers/mock.js";
 import { demoMailboxes } from "./demo/fixtures.js";
 import { Vault, type Credential } from "./vault.js";
 import { normalizeEmail } from "./util/addr.js";
+import { VERSION } from "./version.js";
 
 // Logs go to stderr: stdout belongs to the MCP protocol in stdio mode.
 const log = (...a: unknown[]) => console.error(...a);
@@ -117,6 +118,7 @@ const IMAP_PRESETS: Record<string, { host: string; smtpHost: string; smtpPort?: 
 
 const HELP = `omnimail: one MCP server for all your mailboxes
 
+  omnimail --version                   print the installed OmniMail version
   omnimail key                         print a new random master key (store it in OMNIMAIL_MASTER_KEY)
   omnimail account add-gmail --email you@gmail.com [--client-id ID --client-secret SECRET]
   omnimail account add-imap  --email you@yahoo.com [--host imap.x --port 993 --smtp-host smtp.x --smtp-port 465 --user name]
@@ -136,7 +138,8 @@ GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET, OMNIMAIL_HTTP_TOKEN (required with --ht
 
 export async function main(argv = process.argv.slice(2)) {
   const [cmd, sub, ...rest] = argv;
-  if (!cmd || cmd === "help" || cmd === "--help") { console.log(HELP); return; }
+  if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") { console.log(HELP); return; }
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") { console.log(VERSION); return; }
   if (cmd === "key") { console.log(Vault.generateKeyHex()); return; }
 
   if (cmd === "serve") {
@@ -162,6 +165,15 @@ export async function main(argv = process.argv.slice(2)) {
       await transport.handleRequest(req, res);
     });
     http.listen(port, "127.0.0.1", () => log(`OmniMail MCP server on http://127.0.0.1:${port}/mcp (local only)`));
+    return;
+  }
+
+  // Check the command before opening the vault, so a typo prints help instead of asking for the master key.
+  const known = cmd === "account" || cmd === "sync" || (cmd === "config" && (sub === "allow-send" || sub === "mailbox-changes"));
+  if (!known) {
+    log(`Unknown command: omnimail ${argv.join(" ")}\n`);
+    console.log(HELP);
+    process.exitCode = 1;
     return;
   }
 
