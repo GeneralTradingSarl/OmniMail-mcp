@@ -70,6 +70,35 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 
 `list_accounts`, `sync_accounts`, `search_emails`, `get_email`, `get_conversation`, `get_attachment`, `lookup_contact`, `decide_identity_link`, `waiting_on_me`, `waiting_on_them`, `find_commitments`, `find_opportunities`, `triage_inbox`, `intelligence_report`, `memory_save`, `memory_list`, `memory_update`, `memory_delete`, `create_draft`, `prepare_send`, `send_draft`.
 
+## Quick start with npm
+
+```bash
+npx -y omnimail-mcp key              # prints a random 64-character master key
+npx -y omnimail-mcp serve --demo     # three invented mailboxes, no real account needed
+```
+
+Then add it to Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "omnimail": {
+      "command": "npx",
+      "args": ["-y", "omnimail-mcp", "serve", "--sync-minutes", "10"],
+      "env": { "OMNIMAIL_MASTER_KEY": "<your key>" }
+    }
+  }
+}
+```
+
+or to Claude Code:
+
+```bash
+claude mcp add omnimail --env OMNIMAIL_MASTER_KEY=<your key> -- npx -y omnimail-mcp serve
+```
+
+Connect your real accounts with the same commands as below, run through npx (for example `npx -y omnimail-mcp account add-imap --email you@yahoo.com`). To work on the code, set it up from source instead.
+
 ## Setup
 
 ```bash

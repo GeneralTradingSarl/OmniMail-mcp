@@ -1,7 +1,7 @@
 {
   "name": "omnimail-mcp",
   "version": "0.1.0",
-  "private": true,
+  "mcpName": "io.github.GeneralTradingSarl/omnimail-mcp",
   "description": "Open source MCP server that gives Claude and AI agents one secure inbox across all your email accounts: unified search over Gmail, Google Workspace, Yahoo, iCloud and IMAP, inbox triage, follow-up tracking, client opportunities and safe reply drafts. Local-first, encrypted, TypeScript.",
   "keywords": [
     "mcp",
@@ -27,23 +27,30 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GeneralTradingSarl/omnimail-mcp.git"
+    "url": "git+https://github.com/GeneralTradingSarl/OmniMail-mcp.git"
   },
-  "homepage": "https://github.com/GeneralTradingSarl/omnimail-mcp#readme",
+  "homepage": "https://github.com/GeneralTradingSarl/OmniMail-mcp#readme",
   "bugs": {
-    "url": "https://github.com/GeneralTradingSarl/omnimail-mcp/issues"
+    "url": "https://github.com/GeneralTradingSarl/OmniMail-mcp/issues"
   },
   "type": "module",
   "bin": {
     "omnimail": "dist/src/cli.js"
   },
+  "files": [
+    "dist/src",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --disable-warning=ExperimentalWarning --test dist/test/*.test.js",
-    "start": "node --disable-warning=ExperimentalWarning dist/src/cli.js serve"
+    "start": "node --disable-warning=ExperimentalWarning dist/src/cli.js serve",
+    "prepublishOnly": "npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -57,5 +64,6 @@
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "typescript": "^7.0.2"
-  }
+  },
+  "author": "Ismaël Ladjohounlou"
 }
