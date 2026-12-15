@@ -12,7 +12,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { App, type AdapterFactory } from "./app.js";
 import { buildServer } from "./mcp/server.js";
 import { syncAll, startSyncLoop } from "./sync.js";
-import { GmailAdapter, gmailAuthUrl, gmailExchangeCode, GMAIL_SCOPES } from "./providers/gmail.js";
+import { GmailAdapter, gmailAuthUrl, gmailExchangeCode, GMAIL_FULL_SCOPE, GMAIL_SCOPES } from "./providers/gmail.js";
 import { ImapAdapter } from "./providers/imap.js";
 import { MockAdapter } from "./providers/mock.js";
 import { demoMailboxes } from "./demo/fixtures.js";
@@ -60,7 +60,7 @@ async function prompt(q: string, hidden = false): Promise<string> {
 }
 
 /** Run Google sign-in and return tokens, after checking that the signed-in mailbox is the expected one. */
-async function gmailSignIn(email: string, clientId: string, clientSecret?: string) {
+async function gmailSignIn(email: string, clientId: string, clientSecret?: string, scopes: string[] = GMAIL_SCOPES) {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("hex");
@@ -78,7 +78,7 @@ async function gmailSignIn(email: string, clientId: string, clientSecret?: strin
     srv.listen(0, "127.0.0.1", () => {
       const port = (srv.address() as any).port;
       redirect = `http://127.0.0.1:${port}/callback`;
-      log(`\nOpen this link in your browser and sign in as ${email}:\n\n${gmailAuthUrl(clientId, redirect, challenge, state, email)}\n`);
+      log(`\nOpen this link in your browser and sign in as ${email}:\n\n${gmailAuthUrl(clientId, redirect, challenge, state, email, scopes)}\n`);
     });
     setTimeout(() => { srv.close(); reject(new Error("Timed out waiting for Google sign-in (5 minutes).")); }, 5 * 60_000).unref();
   });
@@ -98,14 +98,16 @@ async function addGmail(app: App, email: string, clientId: string, clientSecret?
 }
 
 /** Renew a Gmail account's sign-in (for example after Google's 7-day limit in testing mode). Keeps all indexed mail. */
-async function reconnectGmail(app: App, idOrEmail: string) {
+async function reconnectGmail(app: App, idOrEmail: string, allowEmptyTrash = false) {
   const a = app.accounts.get(idOrEmail);
   if (!a) throw new Error(`No account ${idOrEmail}`);
   if (a.provider !== "gmail") throw new Error(`${a.email} is not a Gmail account. For IMAP, run add-imap again after removing it, or update its app password.`);
   const old = app.accounts.credential(a.id) as Extract<Credential, { type: "oauth" }>;
-  const t = await gmailSignIn(a.email, old.clientId, old.clientSecret);
-  app.accounts.updateCredential(a.id, { ...old, refreshToken: t.refreshToken, accessToken: t.accessToken, expiresAt: t.expiresAt, scopes: GMAIL_SCOPES });
-  return a;
+  const wanted = allowEmptyTrash ? [...GMAIL_SCOPES, GMAIL_FULL_SCOPE] : GMAIL_SCOPES;
+  const t = await gmailSignIn(a.email, old.clientId, old.clientSecret, wanted);
+  const scopes = allowEmptyTrash ? (t.grantedScopes ?? wanted) : GMAIL_SCOPES;
+  app.accounts.updateCredential(a.id, { ...old, refreshToken: t.refreshToken, accessToken: t.accessToken, expiresAt: t.expiresAt, scopes });
+  return { account: a, emptyTrash: scopes.includes(GMAIL_FULL_SCOPE) };
 }
 
 const IMAP_PRESETS: Record<string, { host: string; smtpHost: string; smtpPort?: number }> = {
@@ -122,15 +124,18 @@ const HELP = `omnimail: one MCP server for all your mailboxes
   omnimail key                         print a new random master key (store it in OMNIMAIL_MASTER_KEY)
   omnimail account add-gmail --email you@gmail.com [--client-id ID --client-secret SECRET]
   omnimail account add-imap  --email you@yahoo.com [--host imap.x --port 993 --smtp-host smtp.x --smtp-port 465 --user name]
-  omnimail account reconnect <email>   renew a Gmail sign-in (Google testing mode expires it after 7 days;
-                                       also run it once after upgrading from 0.1.0 to allow archive, labels and Trash)
+  omnimail account reconnect <email> [--allow-empty-trash]
+                                       renew a Gmail sign-in (Google testing mode expires it after 7 days;
+                                       also run it once after upgrading from 0.1.0 to allow archive, labels and Trash).
+                                       --allow-empty-trash also grants full mailbox access, which Gmail needs
+                                       before Claude can empty Trash (IMAP accounts need nothing extra)
   omnimail account list
   omnimail account disable|enable|remove <email>
   omnimail sync                        fetch new mail for all enabled accounts
   omnimail config allow-send on|off    let Claude send confirmed drafts (off by default)
   omnimail config mailbox-changes on|off
                                        let Claude archive, label, move, mark read and trash mail (on by default;
-                                       Trash stays recoverable, there is no permanent delete)
+                                       emptying Trash, the one permanent action, also needs a code and the user's yes)
   omnimail serve [--http --port 8787] [--sync-minutes 10] [--demo]
 
 Environment: OMNIMAIL_MASTER_KEY (or OMNIMAIL_PASSPHRASE), OMNIMAIL_HOME (default ~/.omnimail),
@@ -183,6 +188,7 @@ export async function main(argv = process.argv.slice(2)) {
       const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
         email: { type: "string" }, "client-id": { type: "string" }, "client-secret": { type: "string" },
         host: { type: "string" }, port: { type: "string" }, user: { type: "string" }, "smtp-host": { type: "string" }, "smtp-port": { type: "string" },
+        "allow-empty-trash": { type: "boolean" },
       } });
       if (sub === "add-gmail") {
         const email = values.email ?? await prompt("Gmail address: ");
@@ -191,8 +197,10 @@ export async function main(argv = process.argv.slice(2)) {
         const a = await addGmail(app, email, clientId, secret);
         log(`Connected ${a.email} (${a.id}). Run \`omnimail sync\` to fetch mail.`);
       } else if (sub === "reconnect") {
-        const a = await reconnectGmail(app, positionals[0] ?? values.email ?? await prompt("Gmail address to reconnect: "));
-        log(`Renewed the Google sign-in for ${a.email}. Its indexed mail was kept.`);
+        const allow = Boolean(values["allow-empty-trash"]);
+        const r = await reconnectGmail(app, positionals[0] ?? values.email ?? await prompt("Gmail address to reconnect: "), allow);
+        log(`Renewed the Google sign-in for ${r.account.email}. Its indexed mail was kept.`);
+        if (allow) log(r.emptyTrash ? "Claude can now empty this account's Trash, after showing you the list and getting a code." : "Google did not grant full mailbox access, so emptying Trash stays off for this account.");
       } else if (sub === "add-imap") {
         const email = values.email ?? await prompt("Email address: ");
         const preset = IMAP_PRESETS[email.split("@")[1]?.toLowerCase() ?? ""];

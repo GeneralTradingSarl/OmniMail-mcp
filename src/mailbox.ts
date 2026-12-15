@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import type { App } from "./app.js";
 import type { Row } from "./store/db.js";
 import { j } from "./store/db.js";
@@ -9,8 +10,12 @@ import { safeError } from "./sync.js";
  * Mailbox changes: archive, Trash, restore, read status, labels and folders.
  *
  * Safety model:
- *  - Every action is reversible. "trash" moves mail to the provider's Trash
- *    (Gmail keeps it 30 days); there is no permanent delete or "empty Trash".
+ *  - Every action but one is reversible. "trash" moves mail to the provider's Trash
+ *    (Gmail keeps it 30 days).
+ *  - The one permanent action is emptying Trash, and it takes two steps:
+ *    prepareEmptyTrash lists what is in Trash and returns a code; emptyTrash with
+ *    that code and confirm: true deletes exactly the listed messages, nothing
+ *    trashed later. The code is single use and valid 10 minutes.
  *  - The MCP tool for Trash needs confirm: true; the agent must show the user
  *    which messages first.
  *  - The user can switch all mailbox changes off on their own computer with
@@ -185,4 +190,95 @@ export async function listFolders(app: App, accountIds: string[]) {
     }
   }
   return { accounts: out };
+}
+
+// ---------- emptying Trash (the one permanent action) ----------
+
+/** How long a prepare_empty_trash code stays valid. */
+export const EMPTY_TRASH_CODE_MINUTES = 10;
+
+interface PendingEmpty {
+  code: string;
+  expires: number;
+  /** accountId -> the exact provider ids the user was shown */
+  accounts: Map<string, string[]>;
+}
+
+/** Codes live in memory only: restarting the server voids them, which is the safe direction. */
+const pendingEmpties = new WeakMap<App, Map<string, PendingEmpty>>();
+
+function pendingFor(app: App) {
+  let m = pendingEmpties.get(app);
+  if (!m) { m = new Map(); pendingEmpties.set(app, m); }
+  for (const [k, p] of m) if (p.expires < Date.now()) m.delete(k);
+  return m;
+}
+
+/**
+ * Step 1 of 2: list what is in each account's Trash (at most MAX_BATCH per account, newest
+ * first) and return a confirmation code bound to exactly those messages. Deletes nothing.
+ */
+export async function prepareEmptyTrash(app: App, accountIds: string[]) {
+  mailboxChangesAllowed(app);
+  if (!accountIds.length) throw new Error("No enabled account to empty Trash in. Nothing was deleted.");
+  const views = app.accountViews();
+  const results: any[] = [];
+  const bound = new Map<string, string[]>();
+  for (const id of [...new Set(accountIds)]) {
+    const v = views.get(id);
+    try {
+      const a = app.adapter(id);
+      if (!a.listTrash || !a.emptyTrash) throw new Error(`${v?.provider ?? "This"} accounts cannot empty Trash through OmniMail yet.`);
+      const { total, items } = await a.listTrash(MAX_BATCH);
+      if (items.length) bound.set(id, items.map((i) => i.providerId));
+      results.push({
+        account: v?.email, ok: true, inTrash: total, willDelete: items.length,
+        messages: items.map((i) => ({ from: i.from, subject: i.subject, date: i.date })),
+        ...(total > items.length ? { note: `Trash holds ${total} messages; only the ${items.length} newest listed here would be deleted. Run prepare_empty_trash again afterwards for the rest.` } : {}),
+      });
+    } catch (e) {
+      results.push({ account: v?.email, ok: false, error: safeError(e) });
+    }
+  }
+  const willDelete = [...bound.values()].reduce((n, ids) => n + ids.length, 0);
+  if (!willDelete) {
+    return { willDelete: 0, results, note: "Nothing to delete: Trash is empty in these accounts, or could not be read. No code was issued." };
+  }
+  const code = String(randomInt(100000, 1000000));
+  const expires = Date.now() + EMPTY_TRASH_CODE_MINUTES * 60_000;
+  pendingFor(app).set(code, { code, expires, accounts: bound });
+  for (const [id, ids] of bound) app.store.audit("mcp", "mailbox.prepare_empty_trash", id, { count: ids.length });
+  return {
+    willDelete, results,
+    confirmationCode: code,
+    expiresAt: new Date(expires).toISOString(),
+    instruction: "This deletes mail permanently; it cannot be undone. Show the user every account and message listed here. Call empty_trash with this code and confirm: true only after the user explicitly says to delete them for good. Mail trashed after this list is not touched.",
+  };
+}
+
+/** Step 2 of 2: permanently delete exactly the messages that prepareEmptyTrash listed under this code. */
+export async function emptyTrash(app: App, accountIds: string[], confirm: boolean, code: string) {
+  mailboxChangesAllowed(app);
+  if (confirm !== true) throw new Error("confirm must be true. Nothing was deleted.");
+  const pending = pendingFor(app);
+  const p = pending.get(String(code).trim());
+  if (!p) throw new Error("Confirmation code does not match or has expired. Call prepare_empty_trash again. Nothing was deleted.");
+  for (const id of p.accounts.keys()) {
+    if (!accountIds.includes(id)) throw new Error("That code covers an account that is no longer enabled. Call prepare_empty_trash again. Nothing was deleted.");
+  }
+  pending.delete(p.code); // single use, even if a provider call fails below
+  const views = app.accountViews();
+  const results: any[] = [];
+  for (const [id, ids] of p.accounts) {
+    const v = views.get(id);
+    try {
+      const r = await app.adapter(id).emptyTrash!(ids);
+      app.store.audit("mcp", "mailbox.empty_trash", id, { deleted: r.deleted, skipped: r.skipped });
+      results.push({ account: v?.email, ok: true, deleted: r.deleted, ...(r.skipped ? { skipped: r.skipped, note: "Some listed messages had already left Trash (restored or deleted elsewhere), so they were not touched." } : {}) });
+    } catch (e) {
+      results.push({ account: v?.email, ok: false, error: safeError(e) });
+    }
+  }
+  const deleted = results.reduce((n, r) => n + (r.deleted ?? 0), 0);
+  return { action: "empty_trash", deleted, failed: results.filter((r) => !r.ok).length, results, note: deleted ? "These messages are permanently deleted and cannot be restored." : undefined };
 }

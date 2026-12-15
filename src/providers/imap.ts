@@ -2,7 +2,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser, type ParsedMail, type AddressObject } from "mailparser";
 import nodemailer from "nodemailer";
 import type { Credential } from "../vault.js";
-import type { Address, DraftInput, FolderInfo, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
+import type { Address, DraftInput, FolderInfo, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch, TrashItem } from "../types.js";
 import { splitReferences, stripAngle } from "../util/addr.js";
 import { htmlToText } from "../util/text.js";
 import { buildMime } from "../util/mime.js";
@@ -293,6 +293,59 @@ export class ImapAdapter implements ProviderAdapter {
   }
 
   /** Remove one draft from the Drafts folder by uid, or by Message-ID when the uid is unknown. */
+  async listTrash(limit: number): Promise<{ total: number; items: TrashItem[] }> {
+    const c = await this.conn();
+    const f = await this.folders(c);
+    if (!f.trash) throw new Error("This mailbox has no Trash folder that OmniMail can find.");
+    const lock = await c.getMailboxLock(f.trash);
+    try {
+      const mb = c.mailbox;
+      if (!mb) return { total: 0, items: [] };
+      const validity = String(mb.uidValidity);
+      const all = ((await c.search({ all: true }, { uid: true })) || []).sort((a, b) => a - b);
+      const newest = all.slice(-limit);
+      const items: TrashItem[] = [];
+      if (newest.length) {
+        for await (const m of c.fetch(newest, { uid: true, headers: ["from", "subject", "date"] }, { uid: true })) {
+          const head = m.headers ?? m.source;
+          const p = head ? await simpleParser(head) : null;
+          const from = p?.from?.value?.[0];
+          items.push({
+            providerId: `${f.trash}|${validity}|${m.uid}`,
+            from: from ? (from.name ? `${from.name} <${from.address}>` : from.address ?? "") : "",
+            subject: p?.subject ?? "",
+            date: p?.date?.toISOString(),
+          });
+        }
+      }
+      items.sort((a, b) => parseImapId(b.providerId).uid - parseImapId(a.providerId).uid);
+      return { total: all.length, items };
+    } finally {
+      lock.release();
+    }
+  }
+
+  async emptyTrash(providerIds: string[]): Promise<{ deleted: number; skipped: number }> {
+    const c = await this.conn();
+    const f = await this.folders(c);
+    if (!f.trash) throw new Error("This mailbox has no Trash folder that OmniMail can find. Nothing was deleted.");
+    const lock = await c.getMailboxLock(f.trash);
+    try {
+      const mb = c.mailbox;
+      const validity = mb ? String(mb.uidValidity) : "";
+      // Only ids that point into this Trash folder, at this UIDVALIDITY: anything else is skipped, never deleted.
+      const wanted = providerIds.map(parseImapId).filter((p) => p.path === f.trash && p.validity === validity).map((p) => p.uid);
+      const present: number[] = [];
+      if (wanted.length) {
+        for await (const m of c.fetch(wanted, { uid: true, flags: true }, { uid: true })) present.push(m.uid);
+      }
+      if (present.length) await c.messageDelete(present, { uid: true });
+      return { deleted: present.length, skipped: providerIds.length - present.length };
+    } finally {
+      lock.release();
+    }
+  }
+
   private async removeDraft(providerDraftId: string): Promise<boolean> {
     const ref = JSON.parse(providerDraftId) as { folder: string; uid: number | null; messageId: string };
     const c = await this.conn();

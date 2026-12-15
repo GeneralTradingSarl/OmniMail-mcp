@@ -25,22 +25,23 @@ async function connect() {
 }
 
 const TOOLS = [
-  "check_accounts", "delete_draft", "get_attachment", "list_drafts", "lookup_contact", "manage_notes", "organize_emails",
-  "prepare_send", "read_email", "resolve_contact_match", "save_draft", "search_emails", "send_draft", "summarize_inbox",
-  "track_followups", "trash_emails", "triage_inbox",
+  "check_accounts", "delete_draft", "empty_trash", "get_attachment", "list_drafts", "lookup_contact", "manage_notes",
+  "organize_emails", "prepare_empty_trash", "prepare_send", "read_email", "resolve_contact_match", "save_draft", "search_emails",
+  "send_draft", "summarize_inbox", "track_followups", "trash_emails", "triage_inbox",
 ];
 
-test("mcp: exposes exactly the 17 tools, and none that deletes permanently, forwards or adds accounts", async () => {
+test("mcp: exposes exactly the 19 tools; the only permanent delete is the two-step empty_trash, and none forwards or adds accounts", async () => {
   const { client } = await connect();
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, TOOLS);
-  assert.ok(!names.some((n) => /delete_email|purge|expunge|empty_trash|permanent|forward|add_account|remove_account/.test(n)));
+  assert.ok(!names.some((n) => /delete_email|purge|expunge|permanent|forward|add_account|remove_account|delete_folder/.test(n)));
+  assert.deepEqual(names.filter((n) => /trash/.test(n)), ["empty_trash", "prepare_empty_trash", "trash_emails"]);
   assert.ok(names.every((n) => /^[a-z]+_[a-z_]+$/.test(n)), "verb_noun snake_case names");
   const ann = (n: string) => tools.find((t) => t.name === n)!.annotations!;
-  for (const n of ["send_draft", "trash_emails", "delete_draft", "manage_notes"]) assert.equal(ann(n).destructiveHint, true, n);
+  for (const n of ["send_draft", "trash_emails", "delete_draft", "manage_notes", "empty_trash"]) assert.equal(ann(n).destructiveHint, true, n);
   for (const n of ["organize_emails", "save_draft", "check_accounts", "resolve_contact_match"]) assert.equal(ann(n).destructiveHint, false, n);
-  for (const n of ["search_emails", "read_email", "get_attachment", "lookup_contact", "triage_inbox", "track_followups", "summarize_inbox", "list_drafts"]) {
+  for (const n of ["prepare_empty_trash", "search_emails", "read_email", "get_attachment", "lookup_contact", "triage_inbox", "track_followups", "summarize_inbox", "list_drafts"]) {
     assert.equal(ann(n).readOnlyHint, true, n);
   }
   assert.equal(ann("manage_notes").openWorldHint, false);
@@ -289,4 +290,23 @@ test("mcp: organize_emails create_folder makes an empty folder in the named acco
   for (const other of [DEMO_ACCOUNTS.bots, DEMO_ACCOUNTS.perso]) assert.ok(!mocks.get(other)!.userLabels.has("Projects"), other);
   const mv = await call("organize_emails", { refs: [ref], action: "move", folder: "Projects" });
   assert.equal(mv.json.changed, 1, "the new folder can be used right away without create_missing");
+});
+
+test("mcp: empty_trash needs the code from prepare_empty_trash and confirm: true", async () => {
+  const { call, app } = await connect();
+  const dev = app.accounts.get(DEMO_ACCOUNTS.dev)!.id;
+  const ref = app.store.get("SELECT ref FROM messages WHERE provider_id = 'd1'")!.ref;
+  assert.equal((await call("trash_emails", { refs: [ref], confirm: true })).isError, false);
+  const many = await call("prepare_empty_trash", {});
+  assert.equal(many.isError, true, "several accounts: must say whose Trash");
+  const p = await call("prepare_empty_trash", { accounts: [DEMO_ACCOUNTS.dev] });
+  assert.equal(p.json.willDelete, 1);
+  const code = p.json.confirmationCode;
+  assert.equal((await call("empty_trash", { confirmation_code: code })).isError, true, "confirm is required");
+  assert.equal((await call("empty_trash", { confirmation_code: code, confirm: false })).isError, true);
+  const ok = await call("empty_trash", { confirmation_code: code, confirm: true });
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(ok.json.deleted, 1);
+  assert.equal((await call("empty_trash", { confirmation_code: code, confirm: true })).isError, true, "single use");
+  assert.equal((await call("organize_emails", { action: "restore", refs: [`${dev}:d1`] })).json.changed, 0);
 });

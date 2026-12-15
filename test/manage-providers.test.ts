@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GmailAdapter, GMAIL_SCOPES } from "../src/providers/gmail.js";
+import { GmailAdapter, GMAIL_FULL_SCOPE, GMAIL_SCOPES } from "../src/providers/gmail.js";
 import { ImapAdapter, parseImapId, type ImapClientLike } from "../src/providers/imap.js";
 
 // ---------- Gmail mailbox changes, against a fake fetch (no network) ----------
 
-function fakeGmail(opts: { scopes?: string[]; status?: Record<string, number> } = {}) {
+function fakeGmail(opts: { scopes?: string[]; status?: Record<string, number>; trash?: string[] } = {}) {
   const calls: { method: string; path: string; body?: any }[] = [];
   const labels = [
     { id: "INBOX", name: "INBOX", type: "system" }, { id: "TRASH", name: "TRASH", type: "system" },
@@ -13,6 +13,7 @@ function fakeGmail(opts: { scopes?: string[]; status?: Record<string, number> } 
     { id: "Label_7", name: "Clients", type: "user" },
   ];
   let msgLabels = ["INBOX", "UNREAD"];
+  const trash = new Set(opts.trash ?? []);
   const cred: any = { type: "oauth", provider: "gmail", clientId: "cid", refreshToken: "rt", accessToken: "at", expiresAt: Date.now() + 3_600_000, scopes: opts.scopes ?? GMAIL_SCOPES };
   const json = (status: number, body: unknown) => status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const f = async (url: any, init: any = {}) => {
@@ -29,12 +30,20 @@ function fakeGmail(opts: { scopes?: string[]; status?: Record<string, number> } 
     if (m) { msgLabels = [...msgLabels.filter((l) => l !== "INBOX"), "TRASH"]; return json(200, { id: m[1], labelIds: msgLabels }); }
     m = path.match(/^messages\/(\w+)\/untrash$/);
     if (m) { msgLabels = msgLabels.filter((l) => l !== "TRASH"); return json(200, { id: m[1], labelIds: msgLabels }); }
+    if (path === "labels/TRASH") return json(200, { id: "TRASH", messagesTotal: trash.size });
+    if (path.startsWith("messages?") && path.includes("labelIds=TRASH")) return json(200, { messages: [...trash].map((id) => ({ id })) });
+    if (path === "messages/batchDelete" && method === "POST") { for (const id of body.ids) trash.delete(id); return json(204, {}); }
+    m = path.match(/^messages\/(\w+)\?format=(metadata|minimal)/);
+    if (m && method === "GET") {
+      if (!trash.has(m[1]) && m[1] !== "m1") return json(404, {});
+      return json(200, { id: m[1], labelIds: trash.has(m[1]) ? ["TRASH"] : msgLabels, internalDate: "1765184400000", payload: { headers: [{ name: "From", value: "Bob <bob@vendor.example>" }, { name: "Subject", value: `Old ${m[1]}` }] } });
+    }
     if (path.startsWith("drafts/") && method === "PUT") return json(200, { id: path.split("/")[1] });
     if (path.startsWith("drafts/") && method === "DELETE") return path.endsWith("gone") ? json(404, {}) : json(204, {});
     return json(404, {});
   };
   const adapter = new GmailAdapter({ email: "me@omni-demo.example", loadCredential: () => cred, saveCredential: () => {}, fetchImpl: f as any });
-  return { adapter, calls, labels: () => msgLabels };
+  return { adapter, calls, labels: () => msgLabels, trash };
 }
 
 test("gmail: archive, read status, Trash and restore use modify/trash/untrash, never delete", async () => {
@@ -266,4 +275,40 @@ test("imap: createFolder creates a missing folder once and leaves existing ones 
   assert.deepEqual(await a.createFolder("Receipts"), { name: "Receipts", created: false });
   assert.deepEqual(s.created, ["Receipts"]);
   assert.equal(s.boxes.INBOX.msgs.size > 0, true, "inbox untouched");
+});
+
+test("gmail: Trash is listed with the default scopes, but emptying it needs the user's full-access opt-in", async () => {
+  const g = fakeGmail({ trash: ["t1", "t2"] });
+  const l = await g.adapter.listTrash(100);
+  assert.equal(l.total, 2);
+  assert.deepEqual(l.items.map((i) => [i.providerId, i.subject, i.from]), [["t1", "Old t1", "Bob <bob@vendor.example>"], ["t2", "Old t2", "Bob <bob@vendor.example>"]]);
+  await assert.rejects(g.adapter.emptyTrash(["t1", "t2"]), /--allow-empty-trash.*Nothing was deleted/);
+  assert.ok(!g.calls.some((c) => c.path.includes("batchDelete")), "nothing deleted without the opt-in");
+
+  const full = fakeGmail({ scopes: [...GMAIL_SCOPES, GMAIL_FULL_SCOPE], trash: ["t1", "t2"] });
+  // t9 left Trash before the confirm (or never was there): it must not be deleted.
+  const r = await full.adapter.emptyTrash(["t1", "t2", "t9"]);
+  assert.deepEqual(r, { deleted: 2, skipped: 1 });
+  const del = full.calls.filter((c) => c.path === "messages/batchDelete");
+  assert.equal(del.length, 1);
+  assert.deepEqual(del[0].body, { ids: ["t1", "t2"] });
+});
+
+test("imap: Trash lists newest first; emptying deletes only the listed messages still in Trash", async () => {
+  const s = new FakeImap();
+  s.boxes.Trash.msgs.set(4, mail(4));
+  s.boxes.Trash.msgs.set(5, mail(5));
+  const a = imap(s);
+  const l = await a.listTrash(100);
+  assert.equal(l.total, 2);
+  assert.deepEqual(l.items.map((i) => i.providerId), ["Trash|6|5", "Trash|6|4"]);
+  assert.equal(l.items[0].subject, "Message 5");
+  assert.equal(l.items[0].from, "Bob <bob@vendor.example>");
+  s.boxes.Trash.msgs.set(6, mail(6)); // trashed after the list
+  const r = await a.emptyTrash([...l.items.map((i) => i.providerId), "INBOX|1|1", "Trash|99|6"]);
+  assert.deepEqual(r, { deleted: 2, skipped: 2 });
+  assert.deepEqual([...s.boxes.Trash.msgs.keys()], [6], "only the listed messages went");
+  assert.ok(s.boxes.INBOX.msgs.has(1), "an id outside Trash is never deleted");
+  s.hasTrash = false;
+  await assert.rejects(imap(s).emptyTrash(["Trash|6|6"]), /no Trash folder.*Nothing was deleted/);
 });

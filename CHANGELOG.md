@@ -5,6 +5,7 @@
 ### Added
 
 - `organize_emails` with `action: "create_folder"` creates an empty folder (IMAP) or label (Gmail) without moving any mail, so an assistant can set up a filing structure before it files messages. Pass `folder` and, when more than one account is enabled, `accounts`. An existing folder is matched without regard to letter case and reported instead of being made twice. The change is audit-logged and respects `omnimail config mailbox-changes off`. Before this, folders could only be created as a side effect of `move` or `label` with `create_missing: true`.
+- Emptying Trash, in two steps like sending. `prepare_empty_trash` lists the newest messages in each account's Trash (at most 100 per account) and returns a one-time code, valid 10 minutes, bound to exactly those messages; it deletes nothing. `empty_trash` with that code and `confirm: true` permanently deletes them and nothing trashed after the list. The code works once, the change is audit-logged, and `omnimail config mailbox-changes off` turns it off with every other mailbox change. IMAP accounts work as they are. Gmail only allows permanent deletion with full mailbox access, so a Gmail account first needs `omnimail account reconnect <email> --allow-empty-trash` on the user's own computer; until then `empty_trash` says so and deletes nothing.
 - CONTRIBUTING.md with setup, project layout and the safety rules every change keeps, plus issue forms (bug report, feature request) and a pull request template.
 
 ### Fixed
