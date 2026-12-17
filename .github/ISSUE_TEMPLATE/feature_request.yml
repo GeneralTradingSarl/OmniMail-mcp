@@ -17,4 +17,4 @@ body:
   - type: markdown
     attributes:
       value: |
-        OmniMail keeps a few boundaries on purpose: permanent deletion only by emptying Trash with a one-time code, no forwarding, no folder deletion, and accounts are added only from the command line so credentials never pass through a tool. Requests that change these are welcome, but please say how the user stays in control.
+        OmniMail keeps a few boundaries on purpose: permanent deletion only by emptying Trash with a one-time code, no forwarding, no folder deletion, and credentials never pass through a tool (accounts are added on a local sign-in page, and removed only from the command line). Requests that change these are welcome, but please say how the user stays in control.

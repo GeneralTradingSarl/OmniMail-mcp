@@ -16,6 +16,7 @@ import type { MailboxAction } from "../types.js";
 import { syncAll } from "../sync.js";
 import { safeError } from "../sync.js";
 import { VERSION } from "../version.js";
+import { addAccount, ADD_ACCOUNT_MINUTES, prepareAddAccount } from "../connect.js";
 
 export const SERVER_INSTRUCTIONS = `OmniMail gives you one view over all of the user's connected mailboxes.
 - Every message has a ref like "acc_x:id". Cite refs (and the account they belong to) when you state facts from mail, so the user can check them.
@@ -26,7 +27,7 @@ export const SERVER_INSTRUCTIONS = `OmniMail gives you one view over all of the 
 - Mailbox changes (organize_emails, trash_emails, delete_draft) change the user's real mailbox. Do them only when the user asked. Before trashing, or before changing more than a few messages, show the user which ones (subject, sender, account) and get their go-ahead. trash_emails moves mail to the provider's Trash, which is recoverable. Every result says how to undo it.
 - Emptying Trash is the one permanent action. Call prepare_empty_trash, show the user every account and message it lists, and call empty_trash with its code and confirm: true only after the user explicitly says to delete them for good.
 - Three tools answer "what needs attention", each from one angle: triage_inbox = what came in (message by message); track_followups = what is owed (unanswered replies, promises quoted from mail, or leads and deals); summarize_inbox = one daily or weekly digest that combines them.
-- Accounts are added and removed only with the omnimail command line on the user's computer, so credentials never pass through a tool. check_accounts shows them.
+- Adding an account takes two steps: prepare_add_account returns a sign-in link for the user to open on their computer (they type the password or sign in with Google there, never in the chat), then add_account with its code and confirm: true once they are done and say yes. Never ask the user for a password. Removing or disabling accounts is command line only. check_accounts shows them.
 - Notes (manage_notes): kind "stated" (written in a message) and "inferred" (your interpretation) must cite message refs; kind "user" is what the user told you.`;
 
 const accountsArg = z.array(z.string()).optional().describe("Limit to these accounts (email or id). Default: all enabled accounts.");
@@ -54,7 +55,7 @@ export function buildServer(app: App): McpServer {
 
   server.registerTool("check_accounts", {
     title: "Check connected mailboxes",
-    description: "Show the connected email accounts: provider, enabled state, how much mail is indexed, last sync time and any sync error. Optionally sync first (sync: true) to fetch the newest mail, and list each account's folders or Gmail labels (include_folders: true) before organize_emails. Credentials are never returned. Accounts are added or removed only with the omnimail command line, never through a tool.",
+    description: "Show the connected email accounts: provider, enabled state, how much mail is indexed, last sync time and any sync error. Optionally sync first (sync: true) to fetch the newest mail, and list each account's folders or Gmail labels (include_folders: true) before organize_emails. Credentials are never returned. To add an account use prepare_add_account then add_account; removing or disabling one is command line only.",
     inputSchema: {
       accounts: accountsArg,
       sync: z.boolean().optional().describe("Fetch new mail from the providers into the local index first (default false). Background sync runs anyway; use this when the user wants the very latest."),
@@ -77,6 +78,34 @@ export function buildServer(app: App): McpServer {
     });
     return { accounts, ...(synced ? { sync: synced } : {}) };
   }));
+
+  server.registerTool("prepare_add_account", {
+    title: "Start adding a mailbox (step 1 of 2)",
+    description: `Step 1 of 2 to connect a new mailbox. Checks the address and server, then opens a one-time sign-in page on the computer that runs OmniMail and returns its link and a confirmation code, valid ${ADD_ACCOUNT_MINUTES} minutes. The user opens the link and types the app password there (IMAP: Yahoo, iCloud, Zoho, any IMAP) or signs in with Google (Gmail); the credential never passes through you, so never ask for a password in the chat. Saves nothing. Show the user the address, provider and server, give them the link, and once they say they finished and want it added, call add_account with the code.`,
+    inputSchema: {
+      email: z.string().email().describe("The mailbox address to connect"),
+      provider: z.enum(["gmail", "imap"]).optional().describe("gmail for Gmail or Google Workspace, imap for anything else. Default: gmail for gmail.com addresses, imap otherwise. A Google Workspace address on its own domain needs provider gmail."),
+      host: z.string().min(3).max(253).optional().describe("IMAP only: the IMAP server, when OmniMail does not know it for this domain (known: Yahoo, iCloud, Zoho)"),
+      port: z.number().int().min(1).max(65535).optional().describe("IMAP only: port (default 993, TLS)"),
+      smtp_host: z.string().min(3).max(253).optional().describe("IMAP only: the SMTP server used to send, when it is not the usual one"),
+      smtp_port: z.number().int().min(1).max(65535).optional().describe("IMAP only: SMTP port (default 465)"),
+      user: z.string().min(1).max(320).optional().describe("IMAP only: login name, when it is not the email address"),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, wrap(async (a: { email: string; provider?: "gmail" | "imap"; host?: string; port?: number; smtp_host?: string; smtp_port?: number; user?: string }) => {
+    if (a.provider === "gmail" && (a.host || a.port || a.smtp_host || a.smtp_port || a.user)) throw new Error("host, port, smtp_host, smtp_port and user are only used with IMAP accounts. Nothing was added.");
+    return prepareAddAccount(app, { email: a.email, provider: a.provider, host: a.host, port: a.port, smtpHost: a.smtp_host, smtpPort: a.smtp_port, user: a.user });
+  }));
+
+  server.registerTool("add_account", {
+    title: "Save the new mailbox (step 2 of 2)",
+    description: "Step 2 of 2. Saves the mailbox that prepare_add_account started, after the user finished its sign-in page (OmniMail has already checked the login) and explicitly said to add it. Needs the code from prepare_add_account and confirm: true. The code works once. If the user has not finished the page yet, nothing is saved and the same code can be used again until it expires.",
+    inputSchema: {
+      confirmation_code: z.string().min(6).max(12).describe("The code from prepare_add_account"),
+      confirm: z.literal(true).describe("Must be true: the user finished the sign-in page and said to add this account."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, wrap(async (a: { confirmation_code: string; confirm: true }) => addAccount(app, a.confirmation_code, a.confirm)));
 
   // ---------- reading ----------
 

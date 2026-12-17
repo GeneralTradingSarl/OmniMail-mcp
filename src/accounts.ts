@@ -38,13 +38,15 @@ function rowToAccount(r: any): Account {
 /**
  * Account registry. Each account is an independent unit: its own credentials
  * (separately encrypted), its own sync cursor, and its own data rows. Adding an
- * account never touches another one. Account management is a local CLI action:
- * the MCP server can list accounts but cannot add, enable or remove them.
+ * account never touches another one. Accounts are added with the CLI, or from an MCP
+ * client through the two-step sign-in page in connect.ts (the credential is typed on
+ * this computer, never passed through a tool). Enabling, disabling and removing stay
+ * command line only.
  */
 export class AccountRegistry {
   constructor(private store: Store, private vault: Vault) {}
 
-  add(input: { email: string; provider: ProviderKind; displayName?: string; aliases?: string[]; settings?: Record<string, unknown> }, cred: Credential): Account {
+  add(input: { email: string; provider: ProviderKind; displayName?: string; aliases?: string[]; settings?: Record<string, unknown> }, cred: Credential, actor: "cli" | "mcp" = "cli"): Account {
     const existing = this.store.get("SELECT id FROM accounts WHERE email = ?", input.email.toLowerCase());
     if (existing) throw new Error(`Account ${input.email} is already connected (${existing.id}).`);
     const id = `acc_${randomBytes(5).toString("hex")}`;
@@ -54,7 +56,7 @@ export class AccountRegistry {
       JSON.stringify(input.aliases ?? []), JSON.stringify(input.settings ?? {}), new Date().toISOString(),
     );
     this.vault.put(id, cred);
-    this.store.audit("cli", "account.add", id, { email: input.email, provider: input.provider });
+    this.store.audit(actor, "account.add", id, { email: input.email, provider: input.provider });
     return this.get(id)!;
   }
 

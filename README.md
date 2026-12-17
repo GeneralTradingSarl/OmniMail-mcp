@@ -28,7 +28,7 @@ Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
 - **Safe AI email drafts:** drafts are saved in the right mailbox and threaded with the original. Sending is off by default and gated three ways.
 - **Privacy first:** runs on your own computer, uses your own Google OAuth client, AES-256-GCM encrypted vault, no credentials ever returned to the AI.
 - **Mailbox management you can undo:** archive, move to Trash and restore, mark read or unread, Gmail labels, move between folders, and list, edit or delete OmniMail's drafts. Emptying Trash is the only permanent delete, and it needs a one-time code.
-- **19 focused MCP tools** (consolidated from 31 in 0.3.0, with no feature lost), a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
+- **21 focused MCP tools** (consolidated from 31 in 0.3.0, with no feature lost), a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
 
 ## Example prompts
 
@@ -62,7 +62,7 @@ These are real tool calls against the built-in demo, which runs three invented m
 
 OmniMail runs on your own computer. Your AI client talks to it over the Model Context Protocol, and OmniMail keeps a local, searchable copy of your mail next to an encrypted vault for your account credentials.
 
-![OmniMail architecture: MCP clients, the OmniMail MCP server with 19 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
+![OmniMail architecture: MCP clients, the OmniMail MCP server with 21 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
 
 A background sync pulls new mail from each account, removes duplicates, links conversations across accounts, classifies each message and indexes it for full-text search. Every answer points back to its source messages.
 
@@ -82,7 +82,7 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 
 | Area | In this version |
 | --- | --- |
-| Accounts | Any number of Gmail and IMAP accounts. Each has its own encrypted credentials, sync cursor and status. Add, disable and remove only from the command line, never from Claude. |
+| Accounts | Any number of Gmail and IMAP accounts. Each has its own encrypted credentials, sync cursor and status. Add from the command line, or from Claude with a sign-in link you open on your own computer (Claude never sees the password). Disable and remove only from the command line. |
 | Sync | Incremental (Gmail history API, IMAP UIDs per folder), background loop, one failing account never blocks the others. Duplicates are skipped; the same message received in two accounts is kept once per account and shown once in search with `alsoIn`. |
 | Search | Full-text plus filters (account, sender, recipient, dates, category, priority, direction, attachments) across all accounts. Every result carries a source ref. |
 | Conversations | Threads are linked across accounts through Message-ID, In-Reply-To and References. Quoted history is stripped. |
@@ -93,11 +93,13 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 | Drafts | Saved in the right mailbox, threaded with the original. OmniMail's own drafts can be listed, edited and deleted. |
 | Sending | Off by default. See [the send gate](#the-send-gate). There is no forward tool. |
 
-## MCP tools (19)
+## MCP tools (21)
 
 | Group | Tool | What it does |
 | --- | --- | --- |
 | Accounts | `check_accounts` | Connected accounts and sync status; optionally syncs now and lists folders or labels. |
+| Accounts | `prepare_add_account` | Step 1 of adding a mailbox: a one-time sign-in link on your computer and a code. Saves nothing. |
+| Accounts | `add_account` | Step 2: saves the mailbox once you finished the link, with the code and `confirm: true`. |
 | Read | `search_emails` | Full-text and filtered search across every account. |
 | Read | `read_email` | One message, or its whole conversation across accounts. |
 | Read | `get_attachment` | Opens an attachment (text, images and PDFs inline). |
@@ -244,6 +246,10 @@ node dist/src/cli.js account add-imap --email you@yahoo.com
 ```
 
 The app password is asked for without echo and stored encrypted.
+
+### Adding a mailbox from Claude
+
+You can also ask Claude to connect a mailbox. `prepare_add_account` opens a one-time page on `127.0.0.1` on the computer that runs OmniMail and gives Claude its link and a code. You open the link and type the app password there (IMAP) or sign in with Google (Gmail); the password and tokens never pass through Claude. OmniMail checks the login, and only when you tell Claude to go ahead does `add_account` save the account. The link and code expire after 15 minutes, and the code works once. The first Gmail account still has to be added with `account add-gmail`, because that is where your Google OAuth client is set up; later ones can be added from Claude. Disabling and removing accounts stay command line only.
 
 ### Outlook / Microsoft 365 (phase 2)
 

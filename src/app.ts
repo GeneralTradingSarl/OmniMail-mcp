@@ -5,6 +5,7 @@ import { Vault } from "./vault.js";
 import { AccountRegistry, type Account } from "./accounts.js";
 import type { ProviderAdapter } from "./types.js";
 import type { AccountView } from "./query.js";
+import { defaultConnectDeps, type ConnectDeps } from "./connect.js";
 
 export type AdapterFactory = (account: Account, app: App) => ProviderAdapter;
 
@@ -16,6 +17,8 @@ export interface AppOptions {
   passphrase?: string;
   adapterFactory: AdapterFactory;
   backfillDays?: number;
+  /** How the add-account sign-in page checks logins. Tests replace it. */
+  connectDeps?: ConnectDeps;
 }
 
 /** Wires store, vault, registry and adapters together. One instance per process. */
@@ -26,6 +29,7 @@ export class App {
   readonly backfillDays: number;
   private adapters = new Map<string, ProviderAdapter>();
   private factory: AdapterFactory;
+  readonly connectDeps: ConnectDeps;
 
   constructor(opts: AppOptions) {
     const dir = opts.dataDir ?? process.env.OMNIMAIL_HOME ?? join(homedir(), ".omnimail");
@@ -36,6 +40,7 @@ export class App {
     });
     this.accounts = new AccountRegistry(this.store, this.vault);
     this.factory = opts.adapterFactory;
+    this.connectDeps = opts.connectDeps ?? defaultConnectDeps;
     this.backfillDays = opts.backfillDays ?? Number(process.env.OMNIMAIL_BACKFILL_DAYS ?? 90);
   }
 

@@ -25,18 +25,23 @@ async function connect() {
 }
 
 const TOOLS = [
-  "check_accounts", "delete_draft", "empty_trash", "get_attachment", "list_drafts", "lookup_contact", "manage_notes",
-  "organize_emails", "prepare_empty_trash", "prepare_send", "read_email", "resolve_contact_match", "save_draft", "search_emails",
-  "send_draft", "summarize_inbox", "track_followups", "trash_emails", "triage_inbox",
+  "add_account", "check_accounts", "delete_draft", "empty_trash", "get_attachment", "list_drafts", "lookup_contact",
+  "manage_notes", "organize_emails", "prepare_add_account", "prepare_empty_trash", "prepare_send", "read_email", "resolve_contact_match",
+  "save_draft", "search_emails", "send_draft", "summarize_inbox", "track_followups", "trash_emails", "triage_inbox",
 ];
 
-test("mcp: exposes exactly the 19 tools; the only permanent delete is the two-step empty_trash, and none forwards or adds accounts", async () => {
+test("mcp: exposes exactly the 21 tools; the only permanent delete is the two-step empty_trash, and none forwards or removes accounts", async () => {
   const { client } = await connect();
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, TOOLS);
-  assert.ok(!names.some((n) => /delete_email|purge|expunge|permanent|forward|add_account|remove_account|delete_folder/.test(n)));
+  assert.ok(!names.some((n) => /delete_email|purge|expunge|permanent|forward|remove_account|disable_account|delete_folder/.test(n)));
   assert.deepEqual(names.filter((n) => /trash/.test(n)), ["empty_trash", "prepare_empty_trash", "trash_emails"]);
+  assert.deepEqual(names.filter((n) => /account/.test(n)), ["add_account", "check_accounts", "prepare_add_account"]);
+  for (const n of ["prepare_add_account", "add_account"]) {
+    const props = Object.keys((tools.find((t) => t.name === n)!.inputSchema as any).properties ?? {});
+    assert.ok(!props.some((p) => /pass|secret|token|key/i.test(p)), `${n} takes no credential argument`);
+  }
   assert.ok(names.every((n) => /^[a-z]+_[a-z_]+$/.test(n)), "verb_noun snake_case names");
   const ann = (n: string) => tools.find((t) => t.name === n)!.annotations!;
   for (const n of ["send_draft", "trash_emails", "delete_draft", "manage_notes", "empty_trash"]) assert.equal(ann(n).destructiveHint, true, n);
