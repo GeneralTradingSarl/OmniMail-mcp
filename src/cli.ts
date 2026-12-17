@@ -12,6 +12,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { App, type AdapterFactory } from "./app.js";
 import { buildServer } from "./mcp/server.js";
 import { syncAll, startSyncLoop } from "./sync.js";
+import { IMAP_PRESETS } from "./connect.js";
 import { GmailAdapter, gmailAuthUrl, gmailExchangeCode, GMAIL_FULL_SCOPE, GMAIL_SCOPES } from "./providers/gmail.js";
 import { ImapAdapter } from "./providers/imap.js";
 import { MockAdapter } from "./providers/mock.js";
@@ -110,13 +111,6 @@ async function reconnectGmail(app: App, idOrEmail: string, allowEmptyTrash = fal
   return { account: a, emptyTrash: scopes.includes(GMAIL_FULL_SCOPE) };
 }
 
-const IMAP_PRESETS: Record<string, { host: string; smtpHost: string; smtpPort?: number }> = {
-  "yahoo.com": { host: "imap.mail.yahoo.com", smtpHost: "smtp.mail.yahoo.com" },
-  "yahoo.fr": { host: "imap.mail.yahoo.com", smtpHost: "smtp.mail.yahoo.com" },
-  "icloud.com": { host: "imap.mail.me.com", smtpHost: "smtp.mail.me.com", smtpPort: 587 },
-  "me.com": { host: "imap.mail.me.com", smtpHost: "smtp.mail.me.com", smtpPort: 587 },
-  "zoho.com": { host: "imap.zoho.com", smtpHost: "smtp.zoho.com" },
-};
 
 const HELP = `omnimail: one MCP server for all your mailboxes
 
