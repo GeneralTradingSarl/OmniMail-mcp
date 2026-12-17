@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 1130" width="840" height="1130" role="img" aria-labelledby="t d">
-<title id="t">OmniMail architecture</title><desc id="d">MCP clients talk to the OmniMail MCP server over stdio or local HTTP. Its 17 tools sit on a core engine for search, intelligence, identity and the send gate, backed by a local SQLite index and an encrypted credential vault. A sync engine pulls mail through Gmail and IMAP adapters. Account setup and sending permission are command line only.</desc>
+<title id="t">OmniMail architecture</title><desc id="d">MCP clients talk to the OmniMail MCP server over stdio or local HTTP. Its 19 tools sit on a core engine for search, intelligence, identity and the send gate, backed by a local SQLite index and an encrypted credential vault. A sync engine pulls mail through Gmail and IMAP adapters. Account setup and sending permission are command line only.</desc>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748B"/></marker></defs>
 <rect x="0" y="0" width="840" height="1130" rx="22" fill="#FFFFFF"/>
 <rect x="0.75" y="0.75" width="838.5" height="1128.5" rx="22" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
@@ -16,7 +16,7 @@
 <line x1="420.0" y1="214" x2="420.0" y2="252" stroke="#64748B" stroke-width="2.2" marker-end="url(#ah)"/>
 <text x="432.0" y="240" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="start">stdio, or HTTP on 127.0.0.1 with a bearer token</text>
 <rect x="20" y="256" width="800" height="236" rx="18" fill="#E9F0FE" fill-opacity="0.45" stroke="#1D5FD8" stroke-opacity="0.35" stroke-width="1.2"/>
-<text x="40" y="282" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D5FD8" text-anchor="start">OMNIMAIL MCP SERVER, 17 TOOLS</text>
+<text x="40" y="282" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1D5FD8" text-anchor="start">OMNIMAIL MCP SERVER, 19 TOOLS</text>
 <rect x="44" y="296" width="366" height="82" rx="14" fill="#E9F0FE" stroke="#1D5FD8" stroke-width="1.6"/>
 <text x="227.0" y="324.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#1D5FD8" text-anchor="middle">Search and read</text>
 <text x="227.0" y="345.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">search_emails, read_email</text>
@@ -73,6 +73,6 @@
 <rect x="560" y="960" width="236" height="74" rx="14" fill="#EEF2F6" stroke="#475569" stroke-width="1.6" stroke-dasharray="7 6"/>
 <text x="678.0" y="993.25" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#475569" text-anchor="middle">Outlook adapter</text>
 <text x="678.0" y="1015.75" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#334155" text-anchor="middle">Microsoft Graph, planned</text>
-<text x="420.0" y="1080" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="middle">Gmail scopes are read, compose and modify. There is no permanent delete and no forward tool.</text>
+<text x="420.0" y="1080" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="middle">Gmail scopes are read, compose and modify. Emptying Trash needs a one-time code. No forward tool.</text>
 <text x="420.0" y="1104" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#475569" text-anchor="middle">Accounts, the master key and permission to send are managed from the command line, never by the AI.</text>
 </svg>

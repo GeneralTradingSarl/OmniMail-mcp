@@ -11,7 +11,7 @@ import { awaitingMyReply, awaitingTheirReply, commitments, opportunities, report
 import { CATEGORIES, PRIORITIES } from "../intel/classify.js";
 import { deleteNote, listNotes, saveNote, updateNote } from "../memory.js";
 import { createDraft, deleteDraft, listDrafts, prepareSend, sendDraft, updateDraft } from "../drafts.js";
-import { applyMailboxAction, createFolder, listFolders, MAX_BATCH, MAX_FOLDER_NAME } from "../mailbox.js";
+import { applyMailboxAction, createFolder, emptyTrash, EMPTY_TRASH_CODE_MINUTES, listFolders, MAX_BATCH, MAX_FOLDER_NAME, prepareEmptyTrash } from "../mailbox.js";
 import type { MailboxAction } from "../types.js";
 import { syncAll } from "../sync.js";
 import { safeError } from "../sync.js";
@@ -23,7 +23,8 @@ export const SERVER_INSTRUCTIONS = `OmniMail gives you one view over all of the 
 - Identity: "confirmed" means same address or confirmed by the user. "probable" is a guess with evidence. Never present a probable match as the same person.
 - Never invent mail content, dates, senders or commitments. If a search finds nothing, say what you searched and in which accounts.
 - save_draft only saves a draft. Sending needs prepare_send, the user's explicit go-ahead on the full message and recipients, then send_draft with the code. Editing a draft with save_draft voids any earlier code.
-- Mailbox changes (organize_emails, trash_emails, delete_draft) change the user's real mailbox. Do them only when the user asked. Before trashing, or before changing more than a few messages, show the user which ones (subject, sender, account) and get their go-ahead. trash_emails moves mail to the provider's Trash, which is recoverable; there is no permanent delete. Every result says how to undo it.
+- Mailbox changes (organize_emails, trash_emails, delete_draft) change the user's real mailbox. Do them only when the user asked. Before trashing, or before changing more than a few messages, show the user which ones (subject, sender, account) and get their go-ahead. trash_emails moves mail to the provider's Trash, which is recoverable. Every result says how to undo it.
+- Emptying Trash is the one permanent action. Call prepare_empty_trash, show the user every account and message it lists, and call empty_trash with its code and confirm: true only after the user explicitly says to delete them for good.
 - Three tools answer "what needs attention", each from one angle: triage_inbox = what came in (message by message); track_followups = what is owed (unanswered replies, promises quoted from mail, or leads and deals); summarize_inbox = one daily or weekly digest that combines them.
 - Accounts are added and removed only with the omnimail command line on the user's computer, so credentials never pass through a tool. check_accounts shows them.
 - Notes (manage_notes): kind "stated" (written in a message) and "inferred" (your interpretation) must cite message refs; kind "user" is what the user told you.`;
@@ -468,13 +469,34 @@ export function buildServer(app: App): McpServer {
 
   server.registerTool("trash_emails", {
     title: "Move messages to Trash (recoverable)",
-    description: "Delete messages the recoverable way: move them to the provider's Trash. Nothing is deleted permanently (Gmail empties Trash after 30 days; there is no tool to empty it). Trashed mail leaves OmniMail's search. Show the user the subject, sender and account of each message and get their go-ahead first, then call with confirm: true. Each result has a restoreRef; organize_emails with action restore brings it back.",
+    description: "Delete messages the recoverable way: move them to the provider's Trash. Nothing is deleted permanently (Gmail empties Trash after 30 days; to empty it sooner, use prepare_empty_trash then empty_trash). Trashed mail leaves OmniMail's search. Show the user the subject, sender and account of each message and get their go-ahead first, then call with confirm: true. Each result has a restoreRef; organize_emails with action restore brings it back.",
     inputSchema: { refs: refsArg, confirm: z.literal(true).describe("Must be true: the user has seen the list and said to delete these.") },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
   }, wrap(async (a: { refs: string[]; confirm: true }) => {
     if (a.confirm !== true) throw new Error("confirm must be true. Nothing was deleted.");
     return applyMailboxAction(app, scope(), a.refs, { kind: "trash" });
   }));
+
+  server.registerTool("prepare_empty_trash", {
+    title: "List Trash before emptying it (step 1 of 2)",
+    description: `Step 1 of 2 to empty Trash. Lists the newest messages (at most ${MAX_BATCH} per account) in each account's Trash and returns a confirmation code bound to exactly those messages, valid ${EMPTY_TRASH_CODE_MINUTES} minutes. Deletes nothing. Show the user every account and message it lists, say that this cannot be undone, and only after they explicitly say to delete them for good, call empty_trash with the code. Gmail accounts need full mailbox access first (the user runs omnimail account reconnect <email> --allow-empty-trash on their computer).`,
+    inputSchema: { accounts: z.array(z.string()).optional().describe("The accounts (email or id) whose Trash to empty. May be left out when only one account is enabled.") },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, wrap(async (a: { accounts?: string[] }) => {
+    const enabled = scope();
+    if (!a.accounts?.length && enabled.length > 1) throw new Error("Several accounts are enabled: say whose Trash to empty with accounts. Nothing was deleted.");
+    return prepareEmptyTrash(app, a.accounts?.length ? scope(a.accounts) : enabled);
+  }));
+
+  server.registerTool("empty_trash", {
+    title: "Permanently delete the listed Trash (step 2 of 2)",
+    description: "Step 2 of 2. Permanently deletes exactly the messages that prepare_empty_trash listed under this code; mail trashed after that list is not touched. This cannot be undone. Call it only after the user has seen the list and explicitly said to delete those messages for good. The code works once.",
+    inputSchema: {
+      confirmation_code: z.string().min(6).max(12).describe("The code from prepare_empty_trash"),
+      confirm: z.literal(true).describe("Must be true: the user has seen the list and said to delete these permanently."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, wrap(async (a: { confirmation_code: string; confirm: true }) => emptyTrash(app, scope(), a.confirm, a.confirmation_code)));
 
   return server;
 }

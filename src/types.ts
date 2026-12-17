@@ -95,6 +95,14 @@ export interface FolderInfo {
   role?: string;
 }
 
+/** One message in Trash, as shown to the user before emptying it. */
+export interface TrashItem {
+  providerId: string;
+  from: string;
+  subject: string;
+  date?: string;
+}
+
 /** What every mail provider adapter must implement. */
 export interface ProviderAdapter {
   readonly kind: ProviderKind;
@@ -111,6 +119,14 @@ export interface ProviderAdapter {
   listFolders?(): Promise<FolderInfo[]>;
   /** Create an empty folder (IMAP) or label (Gmail). created is false when it already existed. Only called by mailbox.ts. */
   createFolder?(name: string): Promise<{ name: string; created: boolean }>;
+  /** The newest messages in Trash (at most limit) and how many Trash holds in all. Read only. */
+  listTrash?(limit: number): Promise<{ total: number; items: TrashItem[] }>;
+  /**
+   * Permanently delete these messages. Only ids that are still in Trash are deleted, so mail
+   * trashed after the user saw the list is never touched. Only called by mailbox.ts, after a
+   * confirmed prepare_empty_trash.
+   */
+  emptyTrash?(providerIds: string[]): Promise<{ deleted: number; skipped: number }>;
   /** Replace a saved (unsent) draft's content. May return a new provider draft id. */
   updateDraft?(providerDraftId: string, draft: DraftInput): Promise<ProviderDraft>;
   /** Discard a saved (unsent) draft. existed is false when it was already gone from the mailbox. */

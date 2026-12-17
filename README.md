@@ -9,7 +9,7 @@
 
 **OmniMail is an open source Model Context Protocol (MCP) server that gives Claude, Claude Desktop, Claude Code and other MCP clients one secure, local-first inbox across all your email accounts.** Connect several Gmail, Google Workspace, Yahoo, iCloud, Zoho or any IMAP accounts, then ask your AI assistant to search every inbox at once, find what is waiting on you, track follow-ups and commitments, spot client opportunities and write reply drafts in the right account.
 
-It cannot send email unless you switch sending on yourself, and even then each message needs a one-time code and an explicit confirm. It can tidy your mailboxes when you ask (archive, move, label, mark read, move to Trash), but every change can be undone: nothing is ever permanently deleted, and there is no forward tool.
+It cannot send email unless you switch sending on yourself, and even then each message needs a one-time code and an explicit confirm. It can tidy your mailboxes when you ask (archive, move, label, mark read, move to Trash), and every one of those changes can be undone. The one permanent action, emptying Trash, takes two steps: Claude lists what is in Trash, and deletes exactly those messages only with a one-time code after you say yes. There is no forward tool.
 
 Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
 
@@ -27,8 +27,8 @@ Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
 - **Contact identity across addresses:** confirmed links only for the same address or your own decision; probable matches are shown with evidence and never merged on their own.
 - **Safe AI email drafts:** drafts are saved in the right mailbox and threaded with the original. Sending is off by default and gated three ways.
 - **Privacy first:** runs on your own computer, uses your own Google OAuth client, AES-256-GCM encrypted vault, no credentials ever returned to the AI.
-- **Mailbox management you can undo:** archive, move to Trash and restore, mark read or unread, Gmail labels, move between folders, and list, edit or delete OmniMail's drafts. Never a permanent delete.
-- **17 focused MCP tools** (consolidated from 31 in 0.3.0, with no feature lost), a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
+- **Mailbox management you can undo:** archive, move to Trash and restore, mark read or unread, Gmail labels, move between folders, and list, edit or delete OmniMail's drafts. Emptying Trash is the only permanent delete, and it needs a one-time code.
+- **19 focused MCP tools** (consolidated from 31 in 0.3.0, with no feature lost), a stdio transport for Claude Desktop and Claude Code, and a local HTTP transport with a bearer token.
 
 ## Example prompts
 
@@ -62,7 +62,7 @@ These are real tool calls against the built-in demo, which runs three invented m
 
 OmniMail runs on your own computer. Your AI client talks to it over the Model Context Protocol, and OmniMail keeps a local, searchable copy of your mail next to an encrypted vault for your account credentials.
 
-![OmniMail architecture: MCP clients, the OmniMail MCP server with 17 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
+![OmniMail architecture: MCP clients, the OmniMail MCP server with 19 tools, the core engine, local storage and the Gmail and IMAP adapters](docs/images/architecture.svg)
 
 A background sync pulls new mail from each account, removes duplicates, links conversations across accounts, classifies each message and indexes it for full-text search. Every answer points back to its source messages.
 
@@ -91,9 +91,9 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 | Memory | Notes on a contact, conversation or topic. "stated" and "inferred" notes must cite messages; you can list, correct and delete them. |
 | Mailbox changes | Archive, move to Trash and restore, mark read or unread, add or remove Gmail labels, move to a folder. Only when you ask, at most 100 messages per call, every change audit-logged and undoable. See [Mailbox changes](#mailbox-changes). |
 | Drafts | Saved in the right mailbox, threaded with the original. OmniMail's own drafts can be listed, edited and deleted. |
-| Sending | Off by default. See [the send gate](#the-send-gate). There is no permanent delete and no forward tool. |
+| Sending | Off by default. See [the send gate](#the-send-gate). There is no forward tool. |
 
-## MCP tools (17)
+## MCP tools (19)
 
 | Group | Tool | What it does |
 | --- | --- | --- |
@@ -114,6 +114,8 @@ The AI can always write drafts, but it can never send on its own. Sending needs 
 | Sending | `send_draft` | Step 2: sends with the code and `confirm: true`. |
 | Mailbox | `organize_emails` | Archive, restore, move, label, mark read or unread, create a folder. Reversible. |
 | Mailbox | `trash_emails` | Moves to the provider's Trash (recoverable). Needs `confirm: true`. |
+| Mailbox | `prepare_empty_trash` | Step 1 of emptying Trash: lists the messages and returns a one-time code. Deletes nothing. |
+| Mailbox | `empty_trash` | Step 2: permanently deletes exactly the listed messages, with the code and `confirm: true`. |
 
 Mailbox-changing and sending tools are separate from reading tools, and every destructive one is annotated as such, so your MCP client can ask before each call.
 
@@ -306,7 +308,7 @@ Every draft and send is written to the audit log.
 
 ## Mailbox changes
 
-OmniMail can change your mailboxes when you ask, and every change can be undone:
+OmniMail can change your mailboxes when you ask, and every change but emptying Trash can be undone:
 
 | Call | What it does | How to undo it |
 | --- | --- | --- |
@@ -319,10 +321,12 @@ OmniMail can change your mailboxes when you ask, and every change can be undone:
 | `organize_emails` `create_folder` | Creates an empty folder (IMAP) or label (Gmail) in the accounts you name. Moves no mail. | Remove the folder in your mail app (OmniMail never deletes folders) |
 | `save_draft` with `draft_id` | Edits a draft OmniMail made. Voids any send code. | `save_draft` again (the old text is returned) |
 | `delete_draft` | Deletes a draft OmniMail made. Needs `confirm: true`. | `save_draft` with the returned text |
+| `prepare_empty_trash`, then `empty_trash` | Permanently deletes the messages that step 1 listed (at most 100 per account, newest first), with its one-time code and `confirm: true`. The code works once and expires after 10 minutes. Mail trashed after the list is not touched. | Cannot be undone |
 
 `move` and `label` refuse a folder or label that does not exist, unless you pass `create_missing: true`. To set up an empty folder before filing anything, use `create_folder`. A folder created either way stays in your mailbox; OmniMail never deletes folders.
 
-- Nothing is permanently deleted. Gmail Trash empties itself after 30 days; on IMAP that depends on your provider.
+- Only `empty_trash` deletes permanently. Otherwise Gmail Trash empties itself after 30 days; on IMAP that depends on your provider.
+- **Emptying a Gmail Trash** needs full mailbox access, which OmniMail does not ask for by default. To allow it for one account, add `https://mail.google.com/` to your consent screen and run `node dist/src/cli.js account reconnect you@gmail.com --allow-empty-trash`. IMAP accounts need nothing extra.
 - At most 100 messages per call, and every change is written to the audit log.
 - On IMAP a move gives the message a new ref; the result tells you the new one and OmniMail keeps conversations and memory notes linked.
 - Turn all of this off with `node dist/src/cli.js config mailbox-changes off` (on again with `on`). Claude cannot change this setting.
@@ -333,7 +337,7 @@ OmniMail can change your mailboxes when you ask, and every change can be undone:
 - Credentials are encrypted with AES-256-GCM. Each account has its own key (HKDF from the master key and the account id), and the account id is bound into the ciphertext, so one account's secret cannot be read as another's. The vault file is written with mode 600.
 - No tool returns credentials. Tools receive provider adapters, never secrets. Errors are scrubbed of tokens and passwords before they are stored or shown.
 - Every query is scoped to enabled accounts. Disabled accounts are invisible.
-- Gmail access is limited to read, compose and modify. OmniMail never asks for the full-access scope that allows permanent deletion, and no tool deletes mail permanently: trash goes to the provider's Trash.
+- Gmail access is limited to read, compose and modify. OmniMail asks for the full-access scope that allows permanent deletion only when you run `account reconnect --allow-empty-trash` yourself, and even then the only permanent delete is `empty_trash`, which needs a one-time code for the exact messages you were shown.
 - Mailbox changes can be switched off entirely with `omnimail config mailbox-changes off`.
 - The index (`omnimail.db`) holds mail text in plain form on your disk, like a mail client's cache. Use full-disk encryption on the machine that runs it.
 

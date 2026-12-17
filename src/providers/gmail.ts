@@ -1,5 +1,5 @@
 import type { Credential } from "../vault.js";
-import type { AttachmentMeta, DraftInput, FolderInfo, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
+import type { AttachmentMeta, DraftInput, FolderInfo, TrashItem, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
 import { parseAddressList, splitReferences, stripAngle } from "../util/addr.js";
 import { htmlToText } from "../util/text.js";
 import { base64url, buildMime, fromBase64url } from "../util/mime.js";
@@ -8,8 +8,9 @@ import { base64url, buildMime, fromBase64url } from "../util/mime.js";
  * Gmail / Google Workspace adapter over the Gmail REST API (no SDK, plain fetch).
  * Scopes used: gmail.readonly (read and sync), gmail.compose (drafts; also allows
  * sending, which OmniMail gates in drafts.ts) and gmail.modify (archive, labels,
- * read status, move to Trash). gmail.modify does not allow permanent deletion,
- * and OmniMail never requests the full https://mail.google.com/ scope.
+ * read status, move to Trash). gmail.modify does not allow permanent deletion.
+ * Emptying Trash needs the full https://mail.google.com/ scope, which OmniMail asks
+ * for only when the user runs `omnimail account reconnect <email> --allow-empty-trash`.
  *
  * Sync: first run lists messages newer than the backfill window; later runs use
  * users.history.list from the saved historyId. If Google says the historyId is too
@@ -23,6 +24,9 @@ export const GMAIL_SCOPES = [
 ];
 
 export const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+
+/** Full mailbox access: the only Gmail scope that allows permanent deletion. Requested only on the user's own opt-in. */
+export const GMAIL_FULL_SCOPE = "https://mail.google.com/";
 
 /** Gmail system labels that the label tool must not touch: each has its own tool or is not the user's to set. */
 const PROTECTED_LABELS = new Set(["TRASH", "SPAM", "DRAFT", "SENT", "CHAT"]);
@@ -255,6 +259,47 @@ export class GmailAdapter implements ProviderAdapter {
     }
   }
 
+  async listTrash(limit: number): Promise<{ total: number; items: TrashItem[] }> {
+    const label = await this.api("labels/TRASH");
+    const page = await this.api(`messages?${new URLSearchParams({ labelIds: "TRASH", maxResults: String(limit) })}`);
+    const items: TrashItem[] = [];
+    for (const m of page.messages ?? []) {
+      const q = new URLSearchParams({ format: "metadata" });
+      for (const h of ["From", "Subject", "Date"]) q.append("metadataHeaders", h);
+      const raw = await this.api(`messages/${encodeURIComponent(m.id)}?${q}`);
+      const h = new Map<string, string>((raw.payload?.headers ?? []).map((x: any) => [String(x.name).toLowerCase(), String(x.value)]));
+      const date = raw.internalDate ? new Date(Number(raw.internalDate)).toISOString() : undefined;
+      items.push({ providerId: m.id, from: h.get("from") ?? "", subject: h.get("subject") ?? "", date });
+    }
+    return { total: Number(label.messagesTotal ?? items.length), items };
+  }
+
+  async emptyTrash(providerIds: string[]): Promise<{ deleted: number; skipped: number }> {
+    const scopes = this.o.loadCredential().scopes ?? [];
+    if (!scopes.includes(GMAIL_FULL_SCOPE)) {
+      throw new Error(`Google only lets apps delete Gmail permanently with full mailbox access, which ${this.o.email} has not given OmniMail. To allow it, the user runs \`omnimail account reconnect ${this.o.email} --allow-empty-trash\` on their own computer. Until then, Gmail empties Trash by itself after 30 days. Nothing was deleted.`);
+    }
+    // Re-check each message: only ones still in Trash are deleted.
+    const still: string[] = [];
+    for (const id of providerIds) {
+      try {
+        const m = await this.api(`messages/${encodeURIComponent(id)}?format=minimal`);
+        if ((m.labelIds ?? []).includes("TRASH")) still.push(id);
+      } catch (e: any) {
+        if (e.status !== 404) throw e;
+      }
+    }
+    if (still.length) {
+      try {
+        await this.api("messages/batchDelete", { method: "POST", body: JSON.stringify({ ids: still }) });
+      } catch (e: any) {
+        if (e.status === 403) throw new Error(`Google refused the delete (HTTP 403). Run \`omnimail account reconnect ${this.o.email} --allow-empty-trash\` again. Nothing was deleted.`);
+        throw e;
+      }
+    }
+    return { deleted: still.length, skipped: providerIds.length - still.length };
+  }
+
   async listFolders(): Promise<FolderInfo[]> {
     const roles: Record<string, string> = { INBOX: "inbox", SENT: "sent", DRAFT: "drafts", TRASH: "trash", SPAM: "junk" };
     return (await this.labels(true))
@@ -328,12 +373,12 @@ export function parseGmailMessage(raw: any): NormalizedMessage {
 }
 
 /** Authorization URL for the loopback OAuth flow (PKCE). */
-export function gmailAuthUrl(clientId: string, redirectUri: string, challenge: string, state: string, loginHint?: string): string {
+export function gmailAuthUrl(clientId: string, redirectUri: string, challenge: string, state: string, loginHint?: string, scopes: string[] = GMAIL_SCOPES): string {
   const q = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: GMAIL_SCOPES.join(" "),
+    scope: scopes.join(" "),
     access_type: "offline",
     prompt: "consent",
     code_challenge: challenge,
@@ -351,5 +396,9 @@ export async function gmailExchangeCode(clientId: string, clientSecret: string |
   if (!r.ok) throw new Error(`Google refused the authorization code (HTTP ${r.status}).`);
   const t: any = await r.json();
   if (!t.refresh_token) throw new Error("Google returned no refresh token. Remove OmniMail's access at myaccount.google.com/permissions and try again.");
-  return { refreshToken: t.refresh_token as string, accessToken: t.access_token as string, expiresAt: Date.now() + Number(t.expires_in ?? 3600) * 1000 };
+  return {
+    refreshToken: t.refresh_token as string, accessToken: t.access_token as string, expiresAt: Date.now() + Number(t.expires_in ?? 3600) * 1000,
+    /** The scopes Google actually granted, when it says. */
+    grantedScopes: typeof t.scope === "string" ? (t.scope as string).split(" ").filter(Boolean) : undefined,
+  };
 }

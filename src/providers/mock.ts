@@ -1,4 +1,4 @@
-import type { DraftInput, FolderInfo, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
+import type { DraftInput, FolderInfo, TrashItem, MailboxAction, MailboxActionResult, NormalizedMessage, ProviderAdapter, ProviderDraft, SyncBatch } from "../types.js";
 
 const SYSTEM = ["INBOX", "SENT", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "DRAFT", "SPAM"];
 
@@ -18,6 +18,7 @@ export class MockAdapter implements ProviderAdapter {
   private msgs: NormalizedMessage[] = [];
   private files = new Map<string, Buffer>();
   private moves = 0;
+  private deleted = new Set<NormalizedMessage>();
   failNext: Error | null = null;
 
   constructor(initial: NormalizedMessage[] = [], files: Record<string, Buffer> = {}) {
@@ -29,7 +30,7 @@ export class MockAdapter implements ProviderAdapter {
 
   /** Current state of a message as the provider sees it (tests only). */
   peek(providerId: string): NormalizedMessage | undefined {
-    return this.msgs.find((m) => m.providerId === providerId);
+    return this.msgs.find((m) => m.providerId === providerId && !this.deleted.has(m));
   }
 
   async fetchChanges(cursor: string | null): Promise<SyncBatch> {
@@ -99,6 +100,26 @@ export class MockAdapter implements ProviderAdapter {
     if (existing) return { name: existing, created: false };
     this.userLabels.add(name);
     return { name, created: true };
+  }
+
+  async listTrash(limit: number): Promise<{ total: number; items: TrashItem[] }> {
+    if (this.failNext) { const e = this.failNext; this.failNext = null; throw e; }
+    const all = this.msgs.filter((m) => m.labels.includes("TRASH") && !this.deleted.has(m)).sort((a, b) => b.date.localeCompare(a.date));
+    return {
+      total: all.length,
+      items: all.slice(0, limit).map((m) => ({ providerId: m.providerId, from: m.from.name ? `${m.from.name} <${m.from.email}>` : m.from.email, subject: m.subject, date: m.date })),
+    };
+  }
+
+  async emptyTrash(providerIds: string[]): Promise<{ deleted: number; skipped: number }> {
+    if (this.failNext) { const e = this.failNext; this.failNext = null; throw e; }
+    const want = new Set(providerIds);
+    let deleted = 0;
+    // Deleted messages stay in the array (the sync cursor is a position in it) but are gone for every other call.
+    for (const m of this.msgs) {
+      if (want.has(m.providerId) && m.labels.includes("TRASH") && !this.deleted.has(m)) { this.deleted.add(m); deleted++; }
+    }
+    return { deleted, skipped: want.size - deleted };
   }
 
   async fetchMessage(providerId: string): Promise<NormalizedMessage | null> {

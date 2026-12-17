@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeEnv } from "./helpers.js";
-import { applyMailboxAction, createFolder, listFolders, MAX_BATCH } from "../src/mailbox.js";
+import { applyMailboxAction, createFolder, emptyTrash, listFolders, MAX_BATCH, prepareEmptyTrash } from "../src/mailbox.js";
 import { createDraft, deleteDraft, listDrafts, prepareSend, sendDraft, updateDraft } from "../src/drafts.js";
 import { saveNote, listNotes } from "../src/memory.js";
 import { searchMessages } from "../src/query.js";
@@ -188,4 +188,64 @@ test("create_folder: checks the name, keeps per-account errors apart, and obeys 
   app.store.setSetting("allow_mailbox_changes", "false");
   await assert.rejects(createFolder(app, [acc.perso], "Later"), /turned off.*Nothing was changed/);
   assert.ok(!mocks.get(DEMO_ACCOUNTS.perso)!.userLabels.has("Later"));
+});
+
+test("empty trash: step 1 lists and deletes nothing; step 2 deletes exactly the listed messages, once", async () => {
+  const { app, mocks } = await makeEnv();
+  const ids = app.accounts.resolveEnabled();
+  const dev = app.accounts.get(DEMO_ACCOUNTS.dev)!.id;
+  const mock = mocks.get(DEMO_ACCOUNTS.dev)!;
+  await applyMailboxAction(app, ids, [row(app, "d1").ref, row(app, "d2").ref], { kind: "trash" });
+
+  const p = await prepareEmptyTrash(app, [dev]);
+  assert.equal(p.willDelete, 2);
+  assert.match(p.confirmationCode!, /^\d{6}$/);
+  assert.match(p.instruction!, /cannot be undone/);
+  assert.deepEqual(p.results[0].messages.map((m: any) => m.subject).sort(), [mock.peek("d1")!.subject, mock.peek("d2")!.subject].sort());
+  assert.ok(mock.peek("d1") && mock.peek("d2"), "prepare deletes nothing");
+
+  // Mail trashed after the list was shown must survive the confirm.
+  await applyMailboxAction(app, ids, [row(app, "d3").ref], { kind: "trash" });
+
+  await assert.rejects(emptyTrash(app, ids, true, "000000"), /does not match.*Nothing was deleted/);
+  await assert.rejects(emptyTrash(app, ids, false as any, p.confirmationCode!), /confirm must be true/);
+  const r = await emptyTrash(app, ids, true, p.confirmationCode!);
+  assert.equal(r.deleted, 2);
+  assert.match(r.note!, /cannot be restored/);
+  assert.equal(mock.peek("d1"), undefined);
+  assert.equal(mock.peek("d2"), undefined);
+  assert.ok(mock.peek("d3")!.labels.includes("TRASH"), "trashed after the list, so untouched");
+  await assert.rejects(emptyTrash(app, ids, true, p.confirmationCode!), /does not match or has expired/, "a code works once");
+
+  const restore = await applyMailboxAction(app, ids, [`${dev}:d1`], { kind: "restore" });
+  assert.equal(restore.changed, 0, "a permanently deleted message cannot be restored");
+  const audit = app.store.all("SELECT action FROM audit_log WHERE action LIKE 'mailbox.%empty%'").map((x) => x.action);
+  assert.deepEqual(audit, ["mailbox.prepare_empty_trash", "mailbox.empty_trash"]);
+});
+
+test("empty trash: no code for an empty Trash, the mailbox-changes switch stops both steps, codes expire", async () => {
+  const { app } = await makeEnv();
+  const ids = app.accounts.resolveEnabled();
+  const dev = app.accounts.get(DEMO_ACCOUNTS.dev)!.id;
+  const empty = await prepareEmptyTrash(app, [dev]);
+  assert.equal(empty.willDelete, 0);
+  assert.equal((empty as any).confirmationCode, undefined);
+
+  await applyMailboxAction(app, ids, [row(app, "d1").ref], { kind: "trash" });
+  const p = await prepareEmptyTrash(app, [dev]);
+  app.store.setSetting("allow_mailbox_changes", "false");
+  await assert.rejects(prepareEmptyTrash(app, [dev]), /turned off/);
+  await assert.rejects(emptyTrash(app, ids, true, p.confirmationCode!), /turned off/);
+  app.store.setSetting("allow_mailbox_changes", "true");
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 11 * 60_000;
+  try {
+    await assert.rejects(emptyTrash(app, ids, true, p.confirmationCode!), /expired/);
+  } finally {
+    Date.now = realNow;
+  }
+  // A code is refused when its account is no longer enabled.
+  const q = await prepareEmptyTrash(app, [dev]);
+  await assert.rejects(emptyTrash(app, ids.filter((x) => x !== dev), true, q.confirmationCode!), /no longer enabled/);
 });
