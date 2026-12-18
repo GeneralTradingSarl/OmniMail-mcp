@@ -16,6 +16,8 @@ Built by [Ismaël Ladjohounlou](#author), full-stack engineer.
 
 **Status:** 0.3.0. Gmail / Google Workspace and any IMAP mailbox are supported. Outlook / Microsoft 365 through Microsoft Graph is next on the roadmap.
 
+**Would you rather not install anything?** A hosted version is being considered. [Join the waitlist](https://omnimail-waitlist.vercel.app) to say you want it.
+
 ![An MCP client asks OmniMail what needs attention across three demo inboxes; triage_inbox returns six messages sorted by priority, from a critical client request to a low-priority phishing email](docs/images/demo-triage.png)
 
 <sub>Real output of `triage_inbox` on the built-in demo mailboxes (`npx -y omnimail-mcp serve --demo`). All names and addresses are invented. More in [See it in action](#see-it-in-action).</sub>
@@ -303,6 +305,16 @@ node --disable-warning=ExperimentalWarning dist/src/cli.js serve --http --port 8
 
 The HTTP mode binds to `127.0.0.1` and requires `Authorization: Bearer <token>`. To use it from claude.ai you would put it behind an HTTPS endpoint (a tunnel or a small cloud server) and add OAuth for the connector. Remote hosting is on the roadmap.
 
+## Hosted version (waitlist)
+
+OmniMail runs on your computer today. A hosted version would let you connect your mailboxes from a web page and use OmniMail from claude.ai and your phone, with nothing to install.
+
+It does not exist yet, and it will be built only if enough people ask for it. The planned price is about $10 a month. It would keep a copy of your mail on a server, which the local version never does.
+
+The local version stays free and open source.
+
+**[Join the waitlist](https://omnimail-waitlist.vercel.app)**: it is free and commits you to nothing.
+
 ## The send gate
 
 Sending needs all three, and fails closed otherwise:
@@ -361,7 +373,7 @@ OmniMail can change your mailboxes when you ask, and every change but emptying T
 - Outlook / Microsoft 365 through Microsoft Graph
 - PDF and Office text in the search index
 - Optional language-model classification alongside the rules
-- Remote hosting with OAuth for the claude.ai custom connector
+- Remote hosting with OAuth for the claude.ai custom connector ([waitlist](https://omnimail-waitlist.vercel.app))
 
 ## Contributing
 
